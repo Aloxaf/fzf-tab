@@ -1,0 +1,15 @@
+#!/hint/zsh
+# Same as fzf-tab-lscolors::from-name, but first tries the extensions of the
+# file name (longest first) in $extcolors, then matches the remaining patterns
+# in $othercolors. Both are set up by -ftb-generate-complist.
+emulate -L zsh
+
+local ext=${1:t}
+REPLY=
+while [[ $ext == *.* ]]; do
+  ext=${ext#*.}
+  REPLY=$extcolors[$ext]
+  [[ -n $REPLY ]] && return 0
+done
+(( $#othercolors )) && REPLY=$othercolors[(k)$1]
+[[ -n $REPLY ]]

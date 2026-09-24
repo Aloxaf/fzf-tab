@@ -7,7 +7,7 @@ local -a reply stat lstat
 # fzf-tab-lscolors::match-by $1 lstat follow
 zstat -A lstat -L -- $1
 # follow symlink
-(( lstat[3] & 0170000 )) && zstat -A stat -- $1 2>/dev/null
+(( (lstat[3] & 0170000) == 0120000 )) && zstat -A stat -- $1 2>/dev/null
 
 fzf-tab-lscolors::from-mode "$1" "$lstat[3]" $stat[3]
 # fall back to name

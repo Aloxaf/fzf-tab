@@ -150,6 +150,27 @@ builtin unalias -m '[^+]*'
   emulate -L zsh -o extended_glob
 
   local _ftb_query _ftb_complist=() _ftb_headers=() command opts
+
+  # If there is an unambiguous prefix longer than what was typed, let zsh insert
+  # it. Check this before building the list, which is wasted work in this case.
+  # Check for 'force' in compstate[list]:
+  # _approximate sets compstate[list] to "force" when showing corrections.
+  # If we don't check for this, fzf-tab sees an "unambiguous" prefix and exits early,
+  # which falls back to the standard Zsh menu.
+  # The last condition mirrors the "same word" collapse in -ftb-generate-complist:
+  # when every match inserts the same word, there is only one candidate.
+  if (( ! _ftb_continue_last && $#_ftb_compcap > 1 )) \
+    && [[ $compstate[insert] == *"unambiguous" ]] \
+    && [[ -n $compstate[unambiguous] ]] \
+    && [[ "$compstate[unambiguous]" != "$compstate[quote]$IPREFIX$PREFIX$compstate[quote]" ]] \
+    && [[ $compstate[list] != *"force"* ]] \
+    && (( "${#${(@u)${(@)_ftb_compcap##*$'\0word\0'}}}" > 1 )); then
+    compstate[list]=
+    compstate[insert]=unambiguous
+    _ftb_finish=1
+    return 0
+  fi
+
   -ftb-generate-complist # sets `_ftb_complist`
 
   -ftb-zstyle -s continuous-trigger continuous_trigger || {
@@ -165,21 +186,6 @@ builtin unalias -m '[^+]*'
       fi
       ;;
     *)
-      # Check for 'force' in compstate[list]:
-      # _approximate sets compstate[list] to "force" when showing corrections.
-      # If we don't check for this, fzf-tab sees an "unambiguous" prefix and exits early,
-      # which falls back to the standard Zsh menu.
-      if (( ! _ftb_continue_last )) \
-        && [[ $compstate[insert] == *"unambiguous" ]] \
-        && [[ -n $compstate[unambiguous] ]] \
-        && [[ "$compstate[unambiguous]" != "$compstate[quote]$IPREFIX$PREFIX$compstate[quote]" ]] \
-        && [[ $compstate[list] != *"force"* ]]; then
-        compstate[list]=
-        compstate[insert]=unambiguous
-        _ftb_finish=1
-        return 0
-      fi
-
       -ftb-generate-query      # sets `_ftb_query`
       -ftb-generate-header     # sets `_ftb_headers`
       -ftb-zstyle -s print-query print_query || print_query=alt-enter

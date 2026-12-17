@@ -25,6 +25,17 @@ else
   local -A namecolors=(${(@s:=:)${(@s.:.)list_colors}:#[[:alpha:]][[:alpha:]]=*})
   local -A modecolors=(${(@Ms:=:)${(@s.:.)list_colors}:#[[:alpha:]][[:alpha:]]=*})
   (( $#namecolors == 0 && $#modecolors == 0 )) && list_colors=()
+  # Index plain "*.ext" patterns by extension, so -ftb-colorize can look them up
+  # directly instead of trying every pattern of namecolors against every file.
+  local -A extcolors othercolors
+  local name
+  for name in ${(k)namecolors}; do
+    if [[ $name == '*.'[^\*\?\[\]\<\>\(\)\|\#\~\^\\]## ]]; then
+      extcolors[${name#\*.}]=$namecolors[$name]
+    else
+      othercolors[$name]=$namecolors[$name]
+    fi
+  done
 fi
 
 if (( $#_ftb_groups == 1 )); then

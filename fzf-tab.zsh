@@ -379,10 +379,13 @@ enable-fzf-tab() {
       reverse-menu-complete
     )
     # Note: We prefix the name of the widget with '.' so that it doesn't get wrapped.
-    if [[ $widgets[$_ftb_orig_widget] == builtin &&
+    if [[ $widgets[$_ftb_orig_widget] == (builtin|user:*) &&
             $compinit_widgets[(Ie)$_ftb_orig_widget] != 0 ]]; then
-      # We are initializing before compinit and being asked to fall back to a completion
-      # widget that isn't defined yet. Create our own copy of the widget ahead of time.
+      # builtin: we are initializing before compinit and being asked to fall back to a
+      # completion widget that isn't defined yet.
+      # user:*: a plugin loaded before us (zsh-autosuggestions, (fast-)syntax-highlighting)
+      # has wrapped the widget; copying it would run their hooks inside every completion.
+      # Either way, create our own completion widget from the builtin one.
       zle -C .fzf-tab-orig-$_ftb_orig_widget .$_ftb_orig_widget _main_complete
     else
       # Copy the widget before it's wrapped by zsh-autosuggestions and zsh-syntax-highlighting.

@@ -35,6 +35,7 @@ fi
 if (( $+builtins[fzf-tab-candidates-generate] )); then
   fzf-tab-candidates-generate
 else
+  local -i list_types=${${options[list_types]:#off}:+1}
   for k _v in "${(@ps:\2:)_ftb_compcap}"; do
     local -A v=("${(@0)_v}")
     [[ $v[word] == ${first_word:=$v[word]} ]] || same_word=0
@@ -54,9 +55,7 @@ else
       elif [[ -L $filepath ]]; then
         dsuf=@
       fi
-      if [[ $options[list_types] == off ]]; then
-        dsuf=''
-      fi
+      (( list_types )) || dsuf=''
     fi
 
     # add color to description if they have group index
@@ -99,7 +98,12 @@ if (( $? != 1 )); then
     tcandidates=("${(@o)tcandidates}")
   fi
 fi
-typeset -gUa _ftb_complist=("${(@)tcandidates//[0-9]#$bs}")
+if (( $#_ftb_groups )); then
+  typeset -gUa _ftb_complist=("${(@)tcandidates//[0-9]#$bs}")
+else
+  # no group index was added, so there is nothing to strip
+  typeset -gUa _ftb_complist=("${(@)tcandidates}")
+fi
 
 # hide needless group
 if (( $#_ftb_groups )); then

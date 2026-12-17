@@ -108,6 +108,13 @@ builtin unalias -m '[^+]*'
 
   if (( $+builtins[fzf-tab-compcap-generate] )); then
     fzf-tab-compcap-generate __hits __dscr __tmp_value
+  elif (( $#__dscr == 0 )); then
+    # no descriptions: the string shown is the word itself. Build all entries in
+    # one expansion, as appending inside a loop is quadratic in the number of
+    # matches (e.g. a directory with thousands of files).
+    setopt localoptions extendedglob
+    local sep=$'\2'$__tmp_value$'\0word\0'
+    _ftb_compcap+=("${(@)__hits/(#m)*/$MATCH$sep$MATCH}")
   else
     # dscr - the string to show to users
     # word - the string to be inserted

@@ -232,6 +232,46 @@
 0:matcher-list
 >line: {: vim.coc }{}
 
+  comptesteval '_tst() { local -a names=(dir/ other/) paths=(dir/dir/ dir/other/); _describe directories names paths }'
+  comptest $'tst dir/\t'
+0:input visible in only one description
+>line: {tst dir/dir/ }{}
+>QUERY:{}
+>DESCRIPTION:{directories}
+>C1:{dir/}
+>C1:{other/}
+
+  comptesteval 'zstyle ":completion:*:options" prefix-hidden true'
+  # Keep suffix length <= 1 so zsh <= 5.6.2 compdescribe's strcpy(p, p+2) does not overlap.
+  comptesteval '_tst() { local -a opts=(--a --b); _describe -o options opts }'
+  comptest $'tst --\t'
+  comptesteval 'zstyle -d ":completion:*:options" prefix-hidden'
+0:hidden option prefix
+>line: {tst --a }{}
+>QUERY:{}
+>DESCRIPTION:{options}
+>C1:{a}
+>C1:{b}
+
+  comptesteval 'zstyle ":completion:*" matcher-list "m:{a-zA-Z}={A-Za-z} l:|=* r:|=*"'
+  comptesteval 'touch BarFoo foo1'
+  comptest $': foo\t'
+0:case-insensitive substring in all matches
+>line: {: BarFoo }{}
+>QUERY:{foo}
+>DESCRIPTION:{file}
+>C1:{BarFoo}
+>C1:{foo1}
+
+  comptest $': FOO\t'
+  comptesteval 'rm BarFoo foo1; zstyle -d ":completion:*" matcher-list'
+0:uppercase input would hide case-insensitive matches
+>line: {: BarFoo }{}
+>QUERY:{}
+>DESCRIPTION:{file}
+>C1:{BarFoo}
+>C1:{foo1}
+
   comptesteval $'cd dir1'
   comptest $': ../d\t'
   comptesteval $'cd ..'

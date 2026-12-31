@@ -130,6 +130,60 @@
 >C0:{b}
 >C0:{a}
 
+  comptesteval '_tst() { compset -q; compadd abc1x abc2x }'
+  comptest $'tst "ls abcx next"\C-b\C-b\C-b\C-b\C-b\C-b\C-b\t'
+0:complete an inner word without replacing the surrounding command
+>line: {tst "ls abc1x}{ next"}
+>QUERY:{abc}
+>C0:{abc1x}
+>C0:{abc2x}
+
+  comptesteval '_tst() { compset -P "*="; compset -q; compadd echo env }'
+  comptest $'tst name=e\t'
+0:keep an alias name stripped before splitting the command
+>line: {tst name=echo}{}
+>QUERY:{e}
+>C0:{echo}
+>C0:{env}
+
+  comptesteval '_tst() { compset -q; compset -q; compadd -U abc1 abc2 }'
+  comptest $'tst "sh -c \'ls abc\'"\C-b\C-b\t'
+0:replay both levels of a nested command
+>line: {tst "sh -c 'ls abc1}{'"}
+>QUERY:{abc}
+>C0:{abc1}
+>C0:{abc2}
+
+  comptesteval '_tst() { compset -q; compadd "foo bar1" "foo bar2" }'
+  comptesteval 'zstyle ":fzf-tab:*" fzf-flags -n 1,2'
+  comptest $'tst "ls \'foo bar"\C-b\t'
+  comptesteval 'zstyle -d ":fzf-tab:*" fzf-flags'
+0:multi select quotes each inner word and keeps the command once
+>line: {tst "ls 'foo bar1' 'foo bar2'}{"}
+>QUERY:{foo bar}
+>C0:{foo bar1}
+>C0:{foo bar2}
+
+  comptesteval 'zstyle ":fzf-tab:*" fzf-flags -n 1,2,1'
+  comptest $'tst "ls \\$\'foo bar"\C-b\t'
+  comptesteval 'zstyle -d ":fzf-tab:*" fzf-flags'
+0:repeated selections inside ANSI-C quotes
+>line: {tst "ls $'foo bar1' $'foo bar2' $'foo bar1'}{"}
+>QUERY:{foo bar}
+>C0:{foo bar1}
+>C0:{foo bar2}
+
+  comptesteval 'mkdir "test dir" && touch "test dir"/file{1,2}'
+  comptest $'sh -c "ls test"\C-b\t'
+0:append a slash to a directory quoted for the inner and outer shells
+>line: {sh -c "ls test\\ dir/}{"}
+
+  comptesteval 'zstyle ":fzf-tab:*" fzf-flags -n 1,2'
+  comptest $'sh -c "ls test\\\\ dir/f"\C-b\t' | grep '^line:'
+  comptesteval 'zstyle -d ":fzf-tab:*" fzf-flags; rm -r "test dir"'
+0:quote the path prefix of every selected file in a command string
+>line: {sh -c "ls test\\ dir/file1 test\\ dir/file2}{"}
+
   comptest $': *\t'
 0:expand
 >line: {: dir1 dir2 file1 file2 }{}
@@ -234,6 +288,16 @@
 >DESCRIPTION:{file}
 >C1:{dir1/}
 >C1:{dir2/}
+
+  comptesteval '_tst() { compset -q; compadd abc1 abc2 }'
+  comptesteval "zstyle ':fzf-tab:*' debug-command $ZTST_srcdir/select -n QUERY -q dragon"
+  comptest $'tst "ls abc next"\C-b\C-b\C-b\C-b\C-b\C-b\t'
+  comptesteval "zstyle ':fzf-tab:*' debug-command $ZTST_srcdir/select -n 1 -h '\$#headers' -q '\"\$query\"'"
+0:use query directly inside a command string
+>line: {tst "ls dragon}{ next"}
+>QUERY:{dragon}
+>C0:{abc1}
+>C0:{abc2}
 
   comptesteval 'zstyle ":completion:*" menu false'
   comptesteval "local prefix_1=1 prefix_2=1 prenofix_3=1"

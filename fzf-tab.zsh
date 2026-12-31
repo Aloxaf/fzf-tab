@@ -410,6 +410,8 @@ fzf-tab-complete() {
     fi
   done
   echoti cnorm >/dev/tty 2>/dev/null
+  # Older zsh-syntax-highlighting wrappers skip highlighting when a widget fails.
+  (( ret )) && zle fzf-tab-dummy
   zle .redisplay
   (( _ftb_accept )) && zle .accept-line
   return $ret

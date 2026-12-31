@@ -305,11 +305,9 @@ fzf-tab-complete() {
     local IN_FZF_TAB=1
     {
       zle .fzf-tab-orig-$_ftb_orig_widget || ret=$?
-      # The original completion widget (expand-or-complete or its wrappers)
-      # can return non-zero for ambiguous/list-only completions; apply choices
-      # when present. Also run apply on successful no-choice runs to clear list state
-      # inside the completion context (avoids duplicate warnings).
-      if (( ! _ftb_finish )) && { (( $#_ftb_choices )) || (( ! ret )); }; then
+      # A wrapper's exit status doesn't tell us whether there are choices.
+      # An empty apply would clear Zsh's messages and native completion list.
+      if (( ! _ftb_finish && $#_ftb_choices )); then
         zle _fzf-tab-apply || ret=$?
       fi
     } always {

@@ -5,7 +5,7 @@
 
 Replace zsh's default completion selection menu with fzf!
 
-[![asciicast](https://asciinema.org/a/293849.svg)](https://asciinema.org/a/293849)
+[![fzf-tab demo](https://github.com/user-attachments/assets/09b06c8b-cf5b-4885-8020-441843f43909)](https://asciinema.org/a/293849)
 
 <!-- markdown-toc start - Don't edit this section. Run M-x markdown-toc-refresh-toc -->
 
@@ -141,7 +141,7 @@ BTW, you can also use this script outside the fzf-tab.
 ls | ftb-tmux-popup
 ```
 
-[![asciicast](https://asciinema.org/a/367471.svg)](https://asciinema.org/a/367471)
+[![fzf-tab tmux popup demo](https://github.com/user-attachments/assets/151ff6a2-a637-4255-9e17-988a7416a0b3)](https://asciinema.org/a/367471)
 
 For more information, please see [Wiki#Configuration](https://github.com/Aloxaf/fzf-tab/wiki/Configuration).
 

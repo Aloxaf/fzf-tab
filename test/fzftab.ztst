@@ -32,6 +32,8 @@
     ZTST_unimplemented="the zsh/zpty module is not available"
   fi
 
+  # Only the outer widget should report and redraw the completion list.
+  comptesteval 'bindkey "^I" expand-or-complete'
   comptesteval ". $ZTST_srcdir/../fzf-tab.zsh"
   comptesteval "zstyle ':fzf-tab:*' debug-command $ZTST_srcdir/select -n 1 -h '\$#_ftb_headers' -q '\"\$_ftb_query\"'"
   comptesteval '
@@ -50,6 +52,13 @@
   '
 
 %test
+
+  # Regression for #593: run in a fresh zsh so we are not looking at the zpty parent.
+  # autoload -- must come before operands, else a stub named "--" is registered;
+  # dash-prefixed lib helpers still need that "--" so they are not parsed as options.
+  zsh -f -c "emulate -L zsh; source $ZTST_srcdir/../fzf-tab.zsh; print -r -- \${+functions[--]} \${+functions[-ftb-complete]}"
+0:no spurious -- stub; dash-prefixed helpers still autoloaded
+>0 1
 
   comptest $': \t'
 0:directories and files
@@ -74,6 +83,37 @@
 >C0:{.#def}
 >C0:{.#hij}
 
+  comptesteval '_tst() { compadd item1x item2x }'
+  comptest $'tst itx\C-b\t\t'
+0:extend the common prefix before offering matches in the middle of a word
+>line: {tst item}{x}
+>line: {tst item1x }{}
+>QUERY:{item}
+>C0:{item1x}
+>C0:{item2x}
+
+  comptesteval '_tst() { compadd "red hat" "red hut" }'
+  comptest $'tst "red h\t'
+0:offer matches inside an open double quote
+>line: {tst "red hat" }{}
+>QUERY:{red h}
+>C0:{red hat}
+>C0:{red hut}
+
+  comptest $'tst \'red ht\C-b\t'
+0:offer matches before a suffix inside an open single quote
+>line: {tst 'red hat' }{}
+>QUERY:{red h}
+>C0:{red hat}
+>C0:{red hut}
+
+  comptest $'tst $\'red h\'\t'
+0:offer matches in a closed ANSI-C quote
+>line: {tst $'red hat }{'}
+>QUERY:{red h}
+>C0:{red hat}
+>C0:{red hut}
+
   comptesteval '_tst() { compadd /home /usr /lib; compstate[insert]=menu }'
   comptest $'tst \t'
 0:force list
@@ -82,6 +122,49 @@
 >C0:{/home}
 >C0:{/lib}
 >C0:{/usr}
+
+  # A Tab wrapper can return success even when completion found no matches (#604).
+  comptesteval '
+  use-tab-widget() {
+    disable-fzf-tab
+    bindkey "^I" "$1"
+    enable-fzf-tab
+    bindkey "^I" fzf-tab-complete-with-report
+  }
+  tab-wrapper() { zle expand-or-complete; return 0 }
+  zle -N tab-wrapper
+  use-tab-widget tab-wrapper
+  '
+  comptesteval '_tst() { _message "expected argument" }'
+  comptest $'tst \t'
+  comptesteval '_tst() { compadd -x "<MESSAGE>no matches</MESSAGE>" }'
+  comptest $'tst \t'
+0:wrapped completion preserves _message and compadd -x
+>line: {tst }{}
+>MESSAGE:{expected argument}
+>line: {tst }{}
+>MESSAGE:{no matches}
+
+  comptesteval 'zstyle ":completion:*:warnings" format "<WARN>%d</WARN>"'
+  comptest $': asd\t'
+  comptesteval 'zstyle -d ":completion:*:warnings" format'
+0:wrapped completion preserves warnings
+>line: {: asd}{}
+>WARN:{`file'}
+
+  comptesteval '_tst() { compadd alpha beta }'
+  comptesteval 'zstyle ":fzf-tab:*:tst:*" disabled-on any'
+  comptest $'tst \t'
+  comptesteval '
+  zstyle -d ":fzf-tab:*:tst:*" disabled-on
+  use-tab-widget expand-or-complete
+  zle -D tab-wrapper
+  unfunction tab-wrapper use-tab-widget
+  '
+0:wrapped completion preserves the native list with disabled-on
+>line: {tst }{}
+>NO:{alpha}
+>NO:{beta}
 
   comptesteval 'zstyle ":completion:*" menu true'
   comptest $': d\t'
@@ -122,6 +205,60 @@
 >C0:{c}
 >C0:{b}
 >C0:{a}
+
+  comptesteval '_tst() { compset -q; compadd abc1x abc2x }'
+  comptest $'tst "ls abcx next"\C-b\C-b\C-b\C-b\C-b\C-b\C-b\t'
+0:complete an inner word without replacing the surrounding command
+>line: {tst "ls abc1x}{ next"}
+>QUERY:{abc}
+>C0:{abc1x}
+>C0:{abc2x}
+
+  comptesteval '_tst() { compset -P "*="; compset -q; compadd echo env }'
+  comptest $'tst name=e\t'
+0:keep an alias name stripped before splitting the command
+>line: {tst name=echo}{}
+>QUERY:{e}
+>C0:{echo}
+>C0:{env}
+
+  comptesteval '_tst() { compset -q; compset -q; compadd -U abc1 abc2 }'
+  comptest $'tst "sh -c \'ls abc\'"\C-b\C-b\t'
+0:replay both levels of a nested command
+>line: {tst "sh -c 'ls abc1}{'"}
+>QUERY:{abc}
+>C0:{abc1}
+>C0:{abc2}
+
+  comptesteval '_tst() { compset -q; compadd "foo bar1" "foo bar2" }'
+  comptesteval 'zstyle ":fzf-tab:*" fzf-flags -n 1,2'
+  comptest $'tst "ls \'foo bar"\C-b\t'
+  comptesteval 'zstyle -d ":fzf-tab:*" fzf-flags'
+0:multi select quotes each inner word and keeps the command once
+>line: {tst "ls 'foo bar1' 'foo bar2'}{"}
+>QUERY:{foo bar}
+>C0:{foo bar1}
+>C0:{foo bar2}
+
+  comptesteval 'zstyle ":fzf-tab:*" fzf-flags -n 1,2,1'
+  comptest $'tst "ls \\$\'foo bar"\C-b\t'
+  comptesteval 'zstyle -d ":fzf-tab:*" fzf-flags'
+0:repeated selections inside ANSI-C quotes
+>line: {tst "ls $'foo bar1' $'foo bar2' $'foo bar1'}{"}
+>QUERY:{foo bar}
+>C0:{foo bar1}
+>C0:{foo bar2}
+
+  comptesteval 'mkdir "test dir" && touch "test dir"/file{1,2}'
+  comptest $'sh -c "ls test"\C-b\t'
+0:append a slash to a directory quoted for the inner and outer shells
+>line: {sh -c "ls test\\ dir/}{"}
+
+  comptesteval 'zstyle ":fzf-tab:*" fzf-flags -n 1,2'
+  comptest $'sh -c "ls test\\\\ dir/f"\C-b\t' | grep '^line:'
+  comptesteval 'zstyle -d ":fzf-tab:*" fzf-flags; rm -r "test dir"'
+0:quote the path prefix of every selected file in a command string
+>line: {sh -c "ls test\\ dir/file1 test\\ dir/file2}{"}
 
   comptest $': *\t'
 0:expand
@@ -180,6 +317,46 @@
 0:matcher-list
 >line: {: vim.coc }{}
 
+  comptesteval '_tst() { local -a names=(dir/ other/) paths=(dir/dir/ dir/other/); _describe directories names paths }'
+  comptest $'tst dir/\t'
+0:input visible in only one description
+>line: {tst dir/dir/ }{}
+>QUERY:{}
+>DESCRIPTION:{directories}
+>C1:{dir/}
+>C1:{other/}
+
+  comptesteval 'zstyle ":completion:*:options" prefix-hidden true'
+  # Keep suffix length <= 1 so zsh <= 5.6.2 compdescribe's strcpy(p, p+2) does not overlap.
+  comptesteval '_tst() { local -a opts=(--a --b); _describe -o options opts }'
+  comptest $'tst --\t'
+  comptesteval 'zstyle -d ":completion:*:options" prefix-hidden'
+0:hidden option prefix
+>line: {tst --a }{}
+>QUERY:{}
+>DESCRIPTION:{options}
+>C1:{a}
+>C1:{b}
+
+  comptesteval 'zstyle ":completion:*" matcher-list "m:{a-zA-Z}={A-Za-z} l:|=* r:|=*"'
+  comptesteval 'touch BarFoo foo1'
+  comptest $': foo\t'
+0:case-insensitive substring in all matches
+>line: {: BarFoo }{}
+>QUERY:{foo}
+>DESCRIPTION:{file}
+>C1:{BarFoo}
+>C1:{foo1}
+
+  comptest $': FOO\t'
+  comptesteval 'rm BarFoo foo1; zstyle -d ":completion:*" matcher-list'
+0:uppercase input would hide case-insensitive matches
+>line: {: BarFoo }{}
+>QUERY:{}
+>DESCRIPTION:{file}
+>C1:{BarFoo}
+>C1:{foo1}
+
   comptesteval $'cd dir1'
   comptest $': ../d\t'
   comptesteval $'cd ..'
@@ -228,6 +405,16 @@
 >C1:{dir1/}
 >C1:{dir2/}
 
+  comptesteval '_tst() { compset -q; compadd abc1 abc2 }'
+  comptesteval "zstyle ':fzf-tab:*' debug-command $ZTST_srcdir/select -n QUERY -q dragon"
+  comptest $'tst "ls abc next"\C-b\C-b\C-b\C-b\C-b\C-b\t'
+  comptesteval "zstyle ':fzf-tab:*' debug-command $ZTST_srcdir/select -n 1 -h '\$#headers' -q '\"\$query\"'"
+0:use query directly inside a command string
+>line: {tst "ls dragon}{ next"}
+>QUERY:{dragon}
+>C0:{abc1}
+>C0:{abc2}
+
   comptesteval 'zstyle ":completion:*" menu false'
   comptesteval "local prefix_1=1 prefix_2=1 prenofix_3=1"
   comptest $'echo $pre\t'
@@ -248,6 +435,58 @@
 >C1:{package }
 >C1:{openpgp-keys-gentoo-release}
 >C1:{-MERGING-pnpm-bin}
+
+  mkdir colors
+  touch colors/a.JPG colors/b.tar.gz
+  comptesteval 'zstyle ":completion:*" list-colors "(#i)*.jpg=01;35" "*.gz=32"'
+  comptest $': colors/\t' | grep '^C1:' | cat -v
+  comptesteval 'zstyle -d ":completion:*" list-colors'
+0:color file completions using extended globs and literal extensions together
+>C1:{^[[0m^[[01;35ma.JPG^[[0m}
+>C1:{^[[0m^[[32mb.tar.gz^[[0m}
+
+  # Run both commands on the first candidate, as fzf would for {f}.
+  comptesteval '
+  _ftb_old_tmpprefix=${TMPPREFIX-}
+  TMPPREFIX="$PWD/temp prefix"
+  zstyle -d ":fzf-tab:*" debug-command
+  zstyle ":fzf-tab:*" single-group color
+  zstyle ":fzf-tab:*" fzf-command fake-fzf
+  report="print -r -- \$desc \$word \$realpath \$group \$words[2]"
+  zstyle ":fzf-tab:*" fzf-preview "$report > preview"
+  zstyle ":fzf-tab:*" fzf-bindings "ctrl-x:execute-silent:{_FTB_INIT_}$report > binding"
+  fake-fzf() {
+    local arg cmd selection="selected file"
+    head -n 1 > "$selection"
+    for arg; do
+      case $arg in
+        --preview=*) cmd=${arg#--preview=} ;;
+        --bind=*ctrl-x:execute-silent:*) cmd=${arg#*ctrl-x:execute-silent:} ;;
+        *) continue ;;
+      esac
+      zsh -f -c "${cmd//\{f\}/${(q)selection}}"
+    done
+  }'
+  comptest $': {f} ./file\t'
+  cat preview binding
+  comptesteval '
+  if [[ -n $_ftb_old_tmpprefix ]]; then
+    TMPPREFIX=$_ftb_old_tmpprefix
+  else
+    unset TMPPREFIX
+  fi
+  unset _ftb_old_tmpprefix report
+  unfunction fake-fzf
+  zstyle -d ":fzf-tab:*" fzf-command
+  zstyle -d ":fzf-tab:*" fzf-preview
+  zstyle -d ":fzf-tab:*" fzf-bindings
+  zstyle ":fzf-tab:*" single-group color header
+  rm -rf preview binding "selected file" "temp prefix"-fzf-tab-*'
+  comptesteval "zstyle ':fzf-tab:*' debug-command $ZTST_srcdir/select -n 1 -h '\$#_ftb_headers' -q '\"\$_ftb_query\"'"
+0:preview and {_FTB_INIT_} expose the selected file and preserve literal placeholders
+>line: {: {f} ./file}{}
+>file1 file1 ./file1 <DESCRIPTION>file</DESCRIPTION> {f}
+>file1 file1 ./file1 <DESCRIPTION>file</DESCRIPTION> {f}
 %clean
 
   zmodload -ui zsh/zpty

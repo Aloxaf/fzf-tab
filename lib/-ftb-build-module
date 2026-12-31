@@ -4,13 +4,8 @@ emulate -LR zsh -o extended_glob -o err_return
 local zsh_version=${1:-${FZF_TAB_ZSH_SRC_VERSION:-$ZSH_VERSION}}
 
 # macos check
-local ret bundle nproc
-[[ $OSTYPE == darwin* ]] && {
-  [[ -n ${module_path[1]}/**/*.bundle(#qN) ]] && bundle=true
-  nproc=$(sysctl -n hw.logicalcpu)
-} || {
-  nproc=$(nproc)
-}
+local bundle
+[[ $OSTYPE == darwin* && -n ${module_path[1]}/**/*.bundle(#qN) ]] && bundle=true
 
 # clone zsh source code if not exists
 [[ -d ./zsh/$zsh_version ]] || {
@@ -32,7 +27,9 @@ git checkout -- .
 
 [[ -f ./configure ]] || ./Util/preconfig
 [[ -f ./Makefile ]] || ./configure --disable-gdbm --disable-pcre --without-tcsetpgrp --prefix=/tmp/zsh-fzf-tab-module ${bundle:+DL_EXT=bundle}
-make -j$nproc
 
-# we only need aloxaf/fzftab.so
+# Follow zsh's top-level build without building the documentation.
+make config.h config.modules
+make -C Src all
+
 mv ./Src/Modules/fzftab.(so|bundle) $FZF_TAB_HOME/modules/Src/aloxaf/

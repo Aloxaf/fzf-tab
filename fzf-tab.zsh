@@ -13,9 +13,9 @@ builtin unalias -m '[^+]*'
 -ftb-compadd() {
   # parse all options
   local -A apre hpre dscrs _oad _mesg
-  local -a isfile _opts __ expl
+  local -a isfile _opts __ expl fpre
   zparseopts -a _opts P:=apre p:=hpre d:=dscrs X+:=expl O:=_oad A:=_oad D:=_oad f=isfile \
-             i: S: s: I: x:=_mesg r: R: W: F: M+: E: q e Q n U C \
+             i: S: s: I: x:=_mesg r: R: W+:=fpre F: M+: E: q e Q n U C \
              J:=__ V:=__ a=__ l=__ k=__ o::=__ 1=__ 2=__
 
   # store $curcontext for further usage
@@ -111,10 +111,11 @@ builtin unalias -m '[^+]*'
     __tmp_value+=$'\0group\0'$_ftb_groups[(ie)$expl]
   fi
   if [[ -n $isfile ]]; then
-    # NOTE: need a extra ${} here or ~ expansion won't work
-    __tmp_value+=$'\0realdir\0'${${(Qe)~${:-$IPREFIX$hpre}}}
+    # compadd checks files under the first -W (even if empty), falling back
+    # to -p. IPREFIX is for insertion and may include an option like "if=".
+    __tmp_value+=$'\0realdir\0'${fpre[2]-${(Q)hpre[-p]}}
   fi
-  _opts+=("${(@kv)apre}" "${(@kv)hpre}" $isfile)
+  _opts+=("${(@kv)apre}" "${(@kv)hpre}" "${fpre[@]}" $isfile)
   __tmp_value+=$'\0args\0'${(pj:\1:)_opts}
 
   if (( $+builtins[fzf-tab-compcap-generate] )); then
@@ -329,7 +330,7 @@ _fzf-tab-apply() {
         PREFIX= SUFFIX=
         builtin compadd -A parts ${affix[-Q]+-Q} -- "$v[hpre]" "$affix[-s]"
         local tail=$affix[-S]
-        if (( $+v[realdir] && ! $+affix[-S] )) && [[ -d ${affix[-W]:-$v[realdir]}${(Q)v[word]} ]]; then
+        if (( $+v[realdir] && ! $+affix[-S] )) && [[ -d $v[realdir]${(Q)v[word]} ]]; then
           tail=/
         fi
         joined+="$pre$v[apre]$parts[1]$word$parts[2]$tail$suf$sep"

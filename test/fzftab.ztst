@@ -175,6 +175,14 @@
 >C1:{dir1/}
 >C1:{dir2/}
 
+  comptest $'dd if=d\t'
+0:show directory suffixes after a dd operand (#254)
+>line: {dd if=dir1/}{}
+>QUERY:{dir}
+>DESCRIPTION:{input file}
+>C1:{dir1/}
+>C1:{dir2/}
+
   comptesteval '_tst () { compadd d c b a }'
   comptest $'tst \t'
 0:normal
@@ -473,6 +481,33 @@
   }'
   comptest $': {f} ./file\t'
   cat preview binding preview-errors
+0:preview and {_FTB_INIT_} preserve literal placeholders and run only for valid selections
+>line: {: {f} ./file}{}
+>file1 file1 ./file1 <DESCRIPTION>file</DESCRIPTION> {f}
+>file1 file1 ./file1 <DESCRIPTION>file</DESCRIPTION> {f}
+
+  comptesteval 'zstyle ":fzf-tab:*" fzf-preview "print -r -- \"\$realpath\" > preview"'
+  comptesteval 'mkdir "dir with =eq" && touch "dir with =eq"/file{1,2}'
+  comptest $'dd if=dir\\ with\\ =eq/\t'
+  cat preview
+  comptesteval 'rm -r "dir with =eq"'
+0:preview uses the literal path without the dd operand (#254)
+>line: {dd if=dir\ with\ =eq/}{}
+>dir with =eq/file1
+
+  comptesteval 'cd dir1'
+  comptest $'cd ../d\t'
+  comptesteval 'cd ..'
+  (cd dir1 && [[ $(<preview) -ef ../dir1 ]])
+0:cd ../ previews a directory in the parent (#273)
+>line: {cd ../d}{}
+
+  comptesteval '_tst() { compset -P "*="; compadd -f -p dir1/ -- file1 file2 }'
+  comptest $'tst file=\t'
+  cat preview
+  comptesteval '_tst() { compset -P "*="; compadd -fW "" -p dir1/ -- file1 file2 }'
+  comptest $'tst file=\t'
+  cat preview
   comptesteval '
   if [[ -n $_ftb_old_tmpprefix ]]; then
     TMPPREFIX=$_ftb_old_tmpprefix
@@ -485,12 +520,13 @@
   zstyle -d ":fzf-tab:*" fzf-preview
   zstyle -d ":fzf-tab:*" fzf-bindings
   zstyle ":fzf-tab:*" single-group color header
-  rm -rf preview binding preview-errors "selected file" "temp prefix"-fzf-tab-*'
+  rm -rf preview binding preview-errors "selected file" dir1/preview dir1/preview-errors dir1/"selected file" "temp prefix"-fzf-tab-*'
   comptesteval "zstyle ':fzf-tab:*' debug-command $ZTST_srcdir/select -n 1 -h '\$#_ftb_headers' -q '\"\$_ftb_query\"'"
-0:preview and {_FTB_INIT_} preserve literal placeholders and run only for valid selections
->line: {: {f} ./file}{}
->file1 file1 ./file1 <DESCRIPTION>file</DESCRIPTION> {f}
->file1 file1 ./file1 <DESCRIPTION>file</DESCRIPTION> {f}
+0:preview uses -p only when -W is omitted
+>line: {tst file=}{}
+>dir1/file1
+>line: {tst file=}{}
+>file1
 %clean
 
   zmodload -ui zsh/zpty

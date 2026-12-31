@@ -150,7 +150,12 @@ For more information, please see [Wiki#Configuration](https://github.com/Aloxaf/
 By default, fzf-tab uses [zsh-ls-colors](https://github.com/xPMo/zsh-ls-colors) to parse and apply ZLS_COLORS if you have set the `list-colors` tag.
 
 However, it is a pure zsh script and is slow if you have too many files to colorize.
-fzf-tab is shipped with a binary module to speed up this process. You can build it with `build-fzf-tab-module`, then it will be enabled automatically.
+fzf-tab is shipped with a binary module to speed up this process.
+
+To build it, you need a C compiler, `make`, `autoconf`, `git`, and a terminal library such as ncurses with its development headers.
+For zsh 5.9, you also need `curl` to download patches.
+
+Run `build-fzf-tab-module`, then restart zsh to enable the module automatically.
 
 # Difference from other plugins
 

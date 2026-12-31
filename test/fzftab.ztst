@@ -32,6 +32,8 @@
     ZTST_unimplemented="the zsh/zpty module is not available"
   fi
 
+  # Only the outer widget should report and redraw the completion list.
+  comptesteval 'bindkey "^I" expand-or-complete'
   comptesteval ". $ZTST_srcdir/../fzf-tab.zsh"
   comptesteval "zstyle ':fzf-tab:*' debug-command $ZTST_srcdir/select -n 1 -h '\$#_ftb_headers' -q '\"\$_ftb_query\"'"
   comptesteval '
@@ -89,6 +91,49 @@
 >C0:{/home}
 >C0:{/lib}
 >C0:{/usr}
+
+  # A Tab wrapper can return success even when completion found no matches (#604).
+  comptesteval '
+  use-tab-widget() {
+    disable-fzf-tab
+    bindkey "^I" "$1"
+    enable-fzf-tab
+    bindkey "^I" fzf-tab-complete-with-report
+  }
+  tab-wrapper() { zle expand-or-complete; return 0 }
+  zle -N tab-wrapper
+  use-tab-widget tab-wrapper
+  '
+  comptesteval '_tst() { _message "expected argument" }'
+  comptest $'tst \t'
+  comptesteval '_tst() { compadd -x "<MESSAGE>no matches</MESSAGE>" }'
+  comptest $'tst \t'
+0:wrapped completion preserves _message and compadd -x
+>line: {tst }{}
+>MESSAGE:{expected argument}
+>line: {tst }{}
+>MESSAGE:{no matches}
+
+  comptesteval 'zstyle ":completion:*:warnings" format "<WARN>%d</WARN>"'
+  comptest $': asd\t'
+  comptesteval 'zstyle -d ":completion:*:warnings" format'
+0:wrapped completion preserves warnings
+>line: {: asd}{}
+>WARN:{`file'}
+
+  comptesteval '_tst() { compadd alpha beta }'
+  comptesteval 'zstyle ":fzf-tab:*:tst:*" disabled-on any'
+  comptest $'tst \t'
+  comptesteval '
+  zstyle -d ":fzf-tab:*:tst:*" disabled-on
+  use-tab-widget expand-or-complete
+  zle -D tab-wrapper
+  unfunction tab-wrapper use-tab-widget
+  '
+0:wrapped completion preserves the native list with disabled-on
+>line: {tst }{}
+>NO:{alpha}
+>NO:{beta}
 
   comptesteval 'zstyle ":completion:*" menu true'
   comptest $': d\t'

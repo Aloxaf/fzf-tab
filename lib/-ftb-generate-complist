@@ -92,7 +92,7 @@ if (( $? != 1 )); then
     # Han character as equal, dropping valid candidates. Only GNU sort is
     # safe here, so detect it once and fall back to the byte-wise zsh sort.
     if (( ! $+_ftb_gnu_sort )); then
-      _ftb_gnu_sort=0
+      typeset -gi _ftb_gnu_sort=0
       (( $+commands[sort] )) &&
         LC_ALL=C command sort --version 2>/dev/null | command grep -q GNU &&
         _ftb_gnu_sort=1

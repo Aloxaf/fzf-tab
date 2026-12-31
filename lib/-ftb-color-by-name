@@ -1,15 +1,17 @@
 #!/hint/zsh
-# Same as fzf-tab-lscolors::from-name, but first tries the extensions of the
-# file name (longest first) in $extcolors, then matches the remaining patterns
-# in $othercolors. Both are set up by -ftb-generate-complist.
-emulate -L zsh
+emulate -L zsh -o extended_glob
 
 local ext=${1:t}
-REPLY=
+local -a colors=( ${othercolors[(K)$1]} )
 while [[ $ext == *.* ]]; do
   ext=${ext#*.}
-  REPLY=$extcolors[$ext]
-  [[ -n $REPLY ]] && return 0
+  colors+=( $extcolors[$ext] )
 done
-(( $#othercolors )) && REPLY=$othercolors[(k)$1]
+
+# Preserve the original lookup when patterns overlap (e.g. *.tar.gz and *.gz).
+if (( $#colors > 1 )); then
+  REPLY=$namecolors[(k)$1]
+else
+  REPLY=$colors[1]
+fi
 [[ -n $REPLY ]]

@@ -28,10 +28,13 @@ else
   # Index plain "*.ext" patterns by extension, so -ftb-colorize can look them up
   # directly instead of trying every pattern of namecolors against every file.
   local -A extcolors othercolors
-  local name
+  local name MATCH MBEGIN MEND
   for name in ${(k)namecolors}; do
-    if [[ $name == '*.'[^\*\?\[\]\<\>\(\)\|\#\~\^\\]## ]]; then
+    if [[ $name == '*.'[^/\*\?\[\]\<\>\(\)\|\#\~\^\\]## ]]; then
       extcolors[${name#\*.}]=$namecolors[$name]
+    elif [[ $name == '*#' ]]; then
+      # GNU dircolors uses a literal #, a repetition operator in extended globs.
+      othercolors[*[#]]=$namecolors[$name]
     else
       othercolors[$name]=$namecolors[$name]
     fi

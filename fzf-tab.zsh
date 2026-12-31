@@ -124,8 +124,9 @@ builtin unalias -m '[^+]*'
     # one expansion, as appending inside a loop is quadratic in the number of
     # matches (e.g. a directory with thousands of files).
     setopt localoptions extendedglob
-    local sep=$'\2'$__tmp_value$'\0word\0'
-    _ftb_compcap+=("${(@)__hits/(#m)*/$MATCH$sep$MATCH}")
+    local MATCH MBEGIN MEND
+    local _ftb_sep=$'\2'$__tmp_value$'\0word\0'
+    _ftb_compcap+=("${(@)__hits/(#m)*/$MATCH$_ftb_sep$MATCH}")
   else
     # dscr - the string to show to users
     # word - the string to be inserted

@@ -20,9 +20,6 @@ ftb_preview_init=${ftb_preview_init//__FTB_GROUPS__/${(q)groups_file}}
 # Inject the dump of 'words'
 ftb_preview_init=${ftb_preview_init//__FTB_WORDS_DUMP__/$(typeset -p words)}
 
-# command substitution strips all trailing newlines from the output
-ftb_preview_init+=$'\n'
-
 local default_binds=tab:down,btab:up,change:top,ctrl-space:toggle,bspace:backward-delete-char/eof,ctrl-h:backward-delete-char/eof
 local fzf_command fzf_flags fzf_preview debug_command tmp switch_group active_group_style fzf_pad fzf_min_height binds
 local ret=0
@@ -50,9 +47,10 @@ local normalized_active_group_style=${${(j:,:)_active_style_sorted}:-none}
 
 print -rl -- $_ftb_compcap > $tmp_dir/compcap.$$
 print -rl -- $_ftb_groups  > $tmp_dir/groups.$$
-print -r -- ${ftb_preview_init/{f}/\$1} > $tmp_dir/ftb_preview_init.$$
+print -r -- "$ftb_preview_init" > $tmp_dir/ftb_preview_init.$$
 
-binds=${binds//{_FTB_INIT_}/. $tmp_dir/ftb_preview_init.$$ {f} $'\n'}
+local ftb_init=". ${(q)tmp_dir}/ftb_preview_init.$$ {f}"$'\n'
+binds=${binds//{_FTB_INIT_}/$ftb_init}
 
 local -i header_lines=$#_ftb_headers
 local -i lines=$(( $#_ftb_compcap + fzf_pad + header_lines ))
@@ -93,7 +91,7 @@ FZF_DEFAULT_OPTS=$fzf_default_opts SHELL=$ZSH_NAME ${(z)fzf_command} \
   --print-query \
   --query=$_ftb_query \
   --tiebreak=begin \
-  ${fzf_preview:+--preview=${ftb_preview_init}$fzf_preview} \
+  ${fzf_preview:+--preview=${ftb_init}$fzf_preview} \
   $fzf_flags < $tmp_dir/completions.$$ || ret=$?
 
 if (( ! use_tmux_popup )); then

@@ -1,8 +1,10 @@
 #!/hint/zsh
 
 local dsuf dpre k _v filepath show_group default_color prefix bs=$'\b'
-local -a list_colors group_colors tcandidates reply match mbegin mend
-local -i colorful=0
+local -a list_colors group_colors tcandidates duplicate_groups reply match mbegin mend
+local -i colorful=0 use_module=0
+
+unset _ftb_desc_prefix
 
 (( $#_ftb_compcap == 0 )) && return
 
@@ -17,8 +19,13 @@ _ftb_compcap=("${(@u)_ftb_compcap}")
 -ftb-zstyle -a group-colors group_colors || group_colors=($_ftb_group_colors)
 zstyle -a ":completion:$_ftb_curcontext" list-colors list_colors
 
+if (( $+builtins[fzf-tab-candidates-generate] )) &&
+   [[ -n $_ftb_module_version && $FZF_TAB_MODULE_VERSION == $_ftb_module_version ]]; then
+  use_module=1
+fi
+
 # init colorize
-if (( $+builtins[fzf-tab-candidates-generate] )); then
+if (( use_module )); then
   fzf-tab-candidates-generate -i list_colors
   # Use external sort for module candidates to keep ordering stable.
   colorful=1
@@ -47,8 +54,12 @@ if (( $#_ftb_groups == 1 )); then
   -ftb-zstyle -m single-group color || group_colors=("$default_color")
 fi
 
-if (( $+builtins[fzf-tab-candidates-generate] )); then
-  fzf-tab-candidates-generate
+if (( use_module )); then
+  if [[ $show_group == brief ]] && (( $#_ftb_groups )); then
+    fzf-tab-candidates-generate -b
+  else
+    fzf-tab-candidates-generate
+  fi
 else
   local -i list_types=${${options[list_types]:#off}:+1}
   # Pad the capture index so lexical sorting keeps ties in capture order.
@@ -85,32 +96,32 @@ else
       tcandidates+=$default_color$dpre$'\0'$k$'\0'$dsuf$'\0'$index
     fi
   done
-fi
 
-# Compare the insertion context and word together. Only repeated insertions
-# need a second pass, and only within a group can identical rows be dropped.
-if (( ${#${(@u)${(@)_ftb_compcap##*$'\0insert\0'}}} < $#_ftb_compcap )); then
-  local -A seen
-  local -a rows
-  local row cap insert key first
-  local -i same=1
-  for row cap in "${(@)tcandidates:^_ftb_compcap}"; do
-    insert=${cap##*$'\0insert\0'}
-    # -W can affect the automatic slash even with LIST_TYPES disabled.
-    if [[ $cap == *$'\0realdir\0'* ]]; then
-      local -A v=("${(@0)${cap#*$'\2'}}")
-      [[ -d $v[realdir]${(Q)v[word]} ]] && insert+=$'\0/'
-    fi
-    [[ $insert == ${first:=$insert} ]] || same=0
-    # The second field still includes the group index at this point.
-    key=${${row#*$'\0'}%$'\0'*}$'\0'$insert
-    (( $+seen[$key] )) && continue
-    seen[$key]=1
-    rows+=("$row")
-  done
-  # A unique branch, for example, can be both a local head and a head.
-  (( same )) && rows[2,-1]=()
-  tcandidates=("${rows[@]}")
+  # Compare the insertion context and word together. Only repeated insertions
+  # need a second pass, and only within a group can identical rows be dropped.
+  if (( ${#${(@u)${(@)_ftb_compcap##*$'\0insert\0'}}} < $#_ftb_compcap )); then
+    local -A seen
+    local -a rows
+    local row cap insert key first
+    local -i same=1
+    for row cap in "${(@)tcandidates:^_ftb_compcap}"; do
+      insert=${cap##*$'\0insert\0'}
+      # -W can affect the automatic slash even with LIST_TYPES disabled.
+      if [[ $cap == *$'\0realdir\0'* ]]; then
+        local -A v=("${(@0)${cap#*$'\2'}}")
+        [[ -d $v[realdir]${(Q)v[word]} ]] && insert+=$'\0/'
+      fi
+      [[ $insert == ${first:=$insert} ]] || same=0
+      # The second field still includes the group index at this point.
+      key=${${row#*$'\0'}%$'\0'*}$'\0'$insert
+      (( $+seen[$key] )) && continue
+      seen[$key]=1
+      rows+=("$row")
+    done
+    # A unique branch, for example, can be both a local head and a head.
+    (( same )) && rows[2,-1]=()
+    tcandidates=("${rows[@]}")
+  fi
 fi
 
 # Sort by group and description, then strip only the temporary group indices.
@@ -148,16 +159,19 @@ if (( $#_ftb_groups )); then
   local i to_hide indexs=({1..$#_ftb_groups})
   case $show_group in
     brief)
-      local -Ua duplicate_groups
-      local -A word_map
-      for k _v in "${(@ps:\2:)_ftb_compcap}"; do
-        local -A v=("${(@0)_v}")
-        (( $+v[group] )) || continue
-        if (( $+word_map[$v[word]] )) && [[ $word_map[$v[word]] != $v[group] ]]; then
-          duplicate_groups+=($v[group] $word_map[$v[word]])
-        fi
-        word_map[$v[word]]=$v[group]
-      done
+      if (( ! use_module )); then
+        duplicate_groups=()
+        typeset -U duplicate_groups
+        local -A word_map
+        for k _v in "${(@ps:\2:)_ftb_compcap}"; do
+          local -A v=("${(@0)_v}")
+          (( $+v[group] )) || continue
+          if (( $+word_map[$v[word]] )) && [[ $word_map[$v[word]] != $v[group] ]]; then
+            duplicate_groups+=($v[group] $word_map[$v[word]])
+          fi
+          word_map[$v[word]]=$v[group]
+        done
+      fi
       to_hide=(${indexs:|duplicate_groups}) ;;
     none) to_hide=($indexs) ;;
   esac

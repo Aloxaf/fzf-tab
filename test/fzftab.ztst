@@ -2,16 +2,17 @@
 
 %prep
   unset -m LC_\*
-  export LC_ALL=C
   ZSH_TEST_LANG=
-  langs=(en_{US,GB}.{UTF-,utf}8 en.UTF-8
-         $(locale -a 2>/dev/null | egrep 'utf8|UTF-8'))
-  for LANG in $langs; do
+  FTB_UTF8_LANG=
+  langs=(C.UTF-8 C.utf8 en_{US,GB}.{UTF-,utf}8 en.UTF-8
+         $(locale -a 2>/dev/null | grep -Ei 'utf-?8'))
+  for LC_ALL in $langs; do
     if [[ é = ? ]]; then
-      ZSH_TEST_LANG=$LANG
-      break;
+      FTB_UTF8_LANG=$LC_ALL
+      break
     fi
   done
+  export LC_ALL=C
   if [[ $OSTYPE = cygwin ]]; then
     ZTST_unimplemented="the zsh/zpty module does not work on Cygwin"
   elif ( zmodload zsh/zpty 2>/dev/null ); then
@@ -799,6 +800,159 @@
 >--color=fg:#ff0000 --prompt='--tmux > '> <safe opts>
 >no-tmux=yes <'--tmux'> <>
 >no-tmux=yes <> <pane opts>
+
+  comptesteval '
+  mkdir -p dedup1/item dedup1/sub dedup2
+  touch dedup2/item dedup2/sym dedup2/tail
+  ln -s sub dedup1/sym
+  setopt no_list_types
+  zstyle ":completion:*:tst:*" sort false
+  _tst() {
+    compadd -fW dedup1/ item sym
+    compadd -fW dedup1/ -M "r:|=*" item
+    compadd -fW dedup2/ item sym tail
+  }'
+  for n in 1 2 3 4 5; do
+    comptesteval "zstyle ':fzf-tab:*:tst:*' fzf-flags -n $n"
+    if (( n == 1 )); then
+      comptest $'tst \t'
+    else
+      comptest $'tst \t' | grep '^line:'
+    fi
+  done
+  comptesteval '
+  zstyle -d ":fzf-tab:*:tst:*" fzf-flags
+  zstyle -d ":fzf-tab:*" debug-command
+  zstyle ":fzf-tab:*:tst:*" fzf-command last-fzf
+  last-fzf() {
+    local arg cmd sel="sel-dedup" last=$(tail -n 1)
+    for arg; do [[ $arg == --preview=* ]] && cmd=${arg#--preview=}; done
+    print -rn -- "$last" > "$sel"
+    zsh -fu -c "${cmd//\{f\}/${(q)sel}}"
+  }
+  zstyle ":fzf-tab:*:tst:*" fzf-preview "print -r -- \$realpath > dedup-preview"'
+  comptest $'tst \t' > /dev/null
+  cat dedup-preview
+  comptesteval '
+  unfunction last-fzf
+  zstyle -d ":fzf-tab:*:tst:*"
+  zstyle -d ":completion:*:tst:*" sort
+  rm -rf dedup1 dedup2 dedup-preview sel-dedup
+  mkdir -p onlydir/same onlyfile
+  touch onlyfile/same
+  _tst() { compadd -fW onlydir/ same; compadd -fW onlyfile/ same }'
+  comptesteval "zstyle ':fzf-tab:*' debug-command $ZTST_srcdir/select -n 1 -h '\$#_ftb_headers' -q '\"\$_ftb_query\"'"
+  comptest $'tst \t'
+  comptesteval 'setopt list_types; rm -rf onlydir onlyfile'
+0:dedup distinguishes directories and dir symlinks from files without LIST_TYPES and preserves capture_id
+>line: {tst item/}{}
+>QUERY:{}
+>C0:{item}
+>C0:{sym}
+>C0:{item}
+>C0:{sym}
+>C0:{tail}
+>line: {tst sym/}{}
+>line: {tst item }{}
+>line: {tst sym }{}
+>line: {tst tail }{}
+>dedup2/tail
+>line: {tst same/}{}
+>QUERY:{same}
+>C0:{same}
+>C0:{same}
+
+  comptesteval '
+  _tst() {
+    compadd -X "<DESCRIPTION>g1</DESCRIPTION>" shared only1
+    compadd -X "<DESCRIPTION>g2</DESCRIPTION>" shared only2
+    compadd -X "<DESCRIPTION>g3</DESCRIPTION>" only3
+  }
+  zstyle ":fzf-tab:*:tst:*" show-group brief'
+  comptest $'tst \t'
+  comptesteval '
+  _tst() {
+    compadd -X "<DESCRIPTION>g1</DESCRIPTION>" dup
+    compadd -X "<DESCRIPTION>g1</DESCRIPTION>" -M "r:|=*" dup
+    compadd -X "<DESCRIPTION>g2</DESCRIPTION>" other
+  }'
+  comptest $'tst \t'
+  comptesteval 'zstyle -d ":fzf-tab:*:tst:*" show-group'
+0:show-group brief shows only groups sharing a cross-group duplicate word
+>line: {tst only1 }{}
+>QUERY:{}
+>DESCRIPTION:{g1}
+>DESCRIPTION:{g2}
+>C1:{·only1}
+>C1:{·shared}
+>C2:{·only2}
+>C2:{·shared}
+>C3:{·only3}
+>line: {tst dup }{}
+>QUERY:{}
+>C1:{·dup}
+>C2:{·other}
+
+  (
+    emulate -L zsh -o extended_glob
+    [[ -n $FTB_UTF8_LANG ]] || { print -r -- "no UTF-8 locale available"; return 1 }
+    export LC_ALL=$FTB_UTF8_LANG
+    [[ é = ? ]] || { print -r -- "UTF-8 locale $FTB_UTF8_LANG inactive"; return 1 }
+    source "$ZTST_srcdir/../fzf-tab.zsh"
+    local _ftb_curcontext="query-test" RBUFFER="" _ftb_query _ftb_desc_prefix
+    local -Ua _ftb_groups=("g1")
+    local -a _ftb_compcap _ftb_complist
+    check_query() {
+      local expected=$1 pfx=$2; shift 2
+      local -i i=0
+      _ftb_compcap=()
+      for d; do
+        (( ++i ))
+        _ftb_compcap+=("$d"$'\2<\0>'${pfx:+$'\0PREFIX\0'$pfx}$'\0group\0'1$'\0insert\0'1$'\0word\0'"w$i")
+      done
+      -ftb-generate-complist
+      -ftb-generate-query
+      [[ $_ftb_query == "$expected" ]] || {
+        print -r -- "expected ${(V)expected}, got ${(V)_ftb_query} (for $*)"
+        return 1
+      }
+    }
+    # UTF-8/CJK boundary: "文" (E6 96 87) and "早" (E6 97 A9) share leading byte 0xE6.
+    check_query "中" "" "中文项目" "中早项目" || return 1
+    check_query "中文项目" "" "中文项目A" "中文项目B" || return 1
+    # Empty common prefix falls back to input with smart-case rules.
+    check_query "foo" "foo" "alpha_foo" "beta_foo" || return 1
+    check_query "" "FOO" "alpha_foo" "beta_foo" || return 1
+    # query-string longest compares prefix vs input.
+    zstyle ":fzf-tab:*" query-string prefix input longest
+    check_query "12345" "12345" "a_12345" "ab_12345" || return 1
+  )
+0:_ftb_desc_prefix and -ftb-generate-query preserve UTF-8/CJK boundaries, smart-case, and longest priority
+
+  (
+    emulate -L zsh -o extended_glob
+    source "$ZTST_srcdir/../fzf-tab.zsh"
+    source "$ZTST_srcdir/../lib/zsh-ls-colors/ls-colors.zsh" fzf-tab-lscolors
+    FZF_TAB_MODULE_VERSION=0.2.3
+    local _ftb_curcontext="fallback-test" _ftb_desc_prefix
+    local -Ua _ftb_groups=("g1" "g2" "g3")
+    local -a _ftb_complist=() _ftb_compcap=(
+      $'shared\2<\0>\0group\0'1$'\0insert\0'1$'\0word\0shared'
+      $'shared\2<\0>\0group\0'1$'\0args\0-M\0insert\0'1$'\0word\0shared'
+      $'shared\2<\0>\0group\0'2$'\0insert\0'1$'\0word\0shared'
+      $'only3\2<\0>\0group\0'3$'\0insert\0'1$'\0word\0only3'
+    )
+    unset _ftb_desc_prefix
+    zstyle ":fzf-tab:*" show-group brief
+    zstyle ":completion:*" sort false
+    -ftb-generate-complist
+    (( $#_ftb_complist == 3 && ! $+_ftb_desc_prefix )) &&
+      [[ $_ftb_groups[1] == g1 && $_ftb_groups[2] == g2 && $_ftb_groups[3] == __hide__3 ]] || {
+        print -r -- "fallback mismatch: count=$#_ftb_complist groups=${(j:,:)_ftb_groups} pfx=$+_ftb_desc_prefix"
+        return 1
+      }
+  )
+0:mismatched module version falls back cleanly to pure Zsh dedup and brief
 %clean
 
   zmodload -ui zsh/zpty

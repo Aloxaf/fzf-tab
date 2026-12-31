@@ -592,6 +592,49 @@
     done
   )
 0:MSYS fzf arguments stay literal and the popup preserves path conversion settings
+
+  (
+    emulate -L zsh -o extended_glob
+    source "$ZTST_srcdir/../fzf-tab.zsh"
+    mkdir -p "$ZTST_tmp/popup-env" && cd "$ZTST_tmp/popup-env" || exit 1
+    TMPPREFIX=$PWD/zsh
+    export TMUX_PANE=%1
+    print -rl -- "#!$commands[zsh] -f" '
+      if [[ $1 == display-message ]]; then
+        print "0 0 0 0 24 80 0 bottom"
+      else
+        FZF_DEFAULT_OPTS=server FZF_DEFAULT_OPTS_FILE=server sh -c "$argv[-1]"
+      fi' > tmux
+    print -rl -- "#!$commands[zsh] -f" '
+      local no_tmux=no
+      [[ $argv[-1] == --no-tmux ]] && no_tmux=yes
+      print -r -- "no-tmux=$no_tmux <$FZF_DEFAULT_OPTS> <$FZF_DEFAULT_OPTS_FILE>"' > fzf
+    chmod +x tmux fzf
+    path=($PWD $path)
+    print -r -- $'# comment\n--popup=70%' > "pane opts"
+    print -r -- $'# --popup\n--header="--tmux"' > "safe opts"
+    export FZF_DEFAULT_OPTS=$'--tmux center,50%\n--prompt=\'--tmux > \'' FZF_DEFAULT_OPTS_FILE="pane opts"
+    local -a words=(tst)
+    zstyle ":fzf-tab:*" fzf-command ftb-tmux-popup
+    IN_FZF_TAB=1 -ftb-fzf <<< test
+    zstyle ":fzf-tab:*" use-fzf-default-opts yes
+    IN_FZF_TAB=1 -ftb-fzf <<< test
+    zstyle ":fzf-tab:*" use-fzf-default-opts no
+    zstyle ":fzf-tab:*" fzf-flags --popup 70%
+    IN_FZF_TAB=1 -ftb-fzf <<< test
+    FZF_DEFAULT_OPTS=$'# --tmux\n--color=fg:#ff0000 --prompt=\'--tmux > \'' FZF_DEFAULT_OPTS_FILE="safe opts" ftb-tmux-popup <<< test
+    FZF_DEFAULT_OPTS="'--tmux'" FZF_DEFAULT_OPTS_FILE= ftb-tmux-popup <<< test
+    FZF_DEFAULT_OPTS= FZF_DEFAULT_OPTS_FILE="pane opts" ftb-tmux-popup <<< test
+  )
+0:popup honors pane defaults only when enabled or standalone and adds --no-tmux only for popup options
+>no-tmux=no <> <>
+>no-tmux=yes <--tmux center,50%
+>--prompt='--tmux > '> <pane opts>
+>no-tmux=yes <> <>
+>no-tmux=no <# --tmux
+>--color=fg:#ff0000 --prompt='--tmux > '> <safe opts>
+>no-tmux=yes <'--tmux'> <>
+>no-tmux=yes <> <pane opts>
 %clean
 
   zmodload -ui zsh/zpty

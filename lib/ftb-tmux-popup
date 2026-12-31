@@ -89,8 +89,14 @@ fi
 popup_width=$(( min(max(comp_length + 5, popup_min_size[1]), window_width) ))
 popup_x=$(( cursor_x + popup_width > window_width ? window_width - popup_width : cursor_x ))
 
+# Override --tmux/--popup last so fzf parses its own defaults and arguments.
+local -a check_opts=($@ ${(Q)${(Z+nC+)FZF_DEFAULT_OPTS}})
+[[ -f $FZF_DEFAULT_OPTS_FILE && -r $FZF_DEFAULT_OPTS_FILE ]] &&
+  check_opts+=(${(Q)${(Z+nC+)mapfile[$FZF_DEFAULT_OPTS_FILE]}})
+(( ${check_opts[(I)--(tmux|popup)(|=*)]} )) && fzf_opts+=(--no-tmux)
+
 # The popup inherits the tmux server's environment, not the calling shell's.
-local -a fzf_env=(FZF_DEFAULT_OPTS=$FZF_DEFAULT_OPTS SHELL=$ZSH_NAME)
+local -a fzf_env=(FZF_DEFAULT_OPTS=$FZF_DEFAULT_OPTS FZF_DEFAULT_OPTS_FILE=$FZF_DEFAULT_OPTS_FILE SHELL=$ZSH_NAME)
 if [[ $OSTYPE == (msys|cygwin) ]]; then
   fzf_env+=(${MSYS2_ARG_CONV_EXCL+MSYS2_ARG_CONV_EXCL=$MSYS2_ARG_CONV_EXCL}
             ${MSYS_NO_PATHCONV+MSYS_NO_PATHCONV=$MSYS_NO_PATHCONV})

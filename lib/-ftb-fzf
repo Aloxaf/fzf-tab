@@ -71,9 +71,10 @@ fi
 
 command cat > $tmp_dir/completions.$$
 
-local fzf_default_opts=''
+local fzf_default_opts='' fzf_default_opts_file=''
 if [[ "$use_fzf_default_opts" == "yes" ]]; then
   fzf_default_opts=$FZF_DEFAULT_OPTS
+  fzf_default_opts_file=$FZF_DEFAULT_OPTS_FILE
 fi
 
 # MSYS can rewrite --expect=/ as a Windows path. Keep fzf's strings literal
@@ -84,7 +85,8 @@ if [[ $OSTYPE == (msys|cygwin) ]]; then
     MSYS2_ARG_CONV_EXCL+="${MSYS2_ARG_CONV_EXCL:+;}--expect=;--query=;--bind=;--preview="
 fi
 
-FZF_DEFAULT_OPTS=$fzf_default_opts SHELL=$ZSH_NAME ${(z)fzf_command} \
+FZF_DEFAULT_OPTS=$fzf_default_opts FZF_DEFAULT_OPTS_FILE=$fzf_default_opts_file \
+  SHELL=$ZSH_NAME ${(z)fzf_command} \
   --ansi \
   --bind=$binds \
   --bind="${switch_group[1]}:reload($reload_command -1),${switch_group[2]}:reload($reload_command 1)" \

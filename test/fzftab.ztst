@@ -197,15 +197,16 @@
 >C1:{other/}
 
   comptesteval 'zstyle ":completion:*:options" prefix-hidden true'
-  comptesteval '_tst() { local -a opts=(--alpha --beta); _describe -o options opts }'
+  # Keep suffix length <= 1 so zsh <= 5.6.2 compdescribe's strcpy(p, p+2) does not overlap.
+  comptesteval '_tst() { local -a opts=(--a --b); _describe -o options opts }'
   comptest $'tst --\t'
   comptesteval 'zstyle -d ":completion:*:options" prefix-hidden'
 0:hidden option prefix
->line: {tst --alpha }{}
+>line: {tst --a }{}
 >QUERY:{}
 >DESCRIPTION:{options}
->C1:{alpha}
->C1:{beta}
+>C1:{a}
+>C1:{b}
 
   comptesteval 'zstyle ":completion:*" matcher-list "m:{a-zA-Z}={A-Za-z} l:|=* r:|=*"'
   comptesteval 'touch BarFoo foo1'

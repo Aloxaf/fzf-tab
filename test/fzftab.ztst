@@ -445,7 +445,7 @@
 >C1:{^[[0m^[[01;35ma.JPG^[[0m}
 >C1:{^[[0m^[[32mb.tar.gz^[[0m}
 
-  # Run both commands on the first candidate, as fzf would for {f}.
+  # SH_WORD_SPLIT used to turn the NUL before the description into a space (#336).
   comptesteval '
   _ftb_old_tmpprefix=${TMPPREFIX-}
   TMPPREFIX="$PWD/temp prefix"
@@ -453,22 +453,26 @@
   zstyle ":fzf-tab:*" single-group color
   zstyle ":fzf-tab:*" fzf-command fake-fzf
   report="print -r -- \$desc \$word \$realpath \$group \$words[2]"
-  zstyle ":fzf-tab:*" fzf-preview "$report > preview"
-  zstyle ":fzf-tab:*" fzf-bindings "ctrl-x:execute-silent:{_FTB_INIT_}$report > binding"
+  zstyle ":fzf-tab:*" fzf-preview "$report >> preview"
+  zstyle ":fzf-tab:*" fzf-bindings "ctrl-x:execute-silent:{_FTB_INIT_}$report >> binding"
   fake-fzf() {
-    local arg cmd selection="selected file"
-    head -n 1 > "$selection"
+    local arg cmd selection="selected file" first=$(head -n 1) row
     for arg; do
       case $arg in
         --preview=*) cmd=${arg#--preview=} ;;
         --bind=*ctrl-x:execute-silent:*) cmd=${arg#*ctrl-x:execute-silent:} ;;
         *) continue ;;
       esac
-      zsh -f -c "${cmd//\{f\}/${(q)selection}}"
+      # Only the first row should invoke the command.
+      for row in "$first" "" "file2" "$(printf "\0 file1\0")"; do
+        print -rn -- "$row" > "$selection"
+        zsh -fu -o shwordsplit -o shglob -o globsubst -c "${cmd//\{f\}/${(q)selection}}" 2>>preview-errors ||
+          print failed >>preview-errors
+      done
     done
   }'
   comptest $': {f} ./file\t'
-  cat preview binding
+  cat preview binding preview-errors
   comptesteval '
   if [[ -n $_ftb_old_tmpprefix ]]; then
     TMPPREFIX=$_ftb_old_tmpprefix
@@ -481,9 +485,9 @@
   zstyle -d ":fzf-tab:*" fzf-preview
   zstyle -d ":fzf-tab:*" fzf-bindings
   zstyle ":fzf-tab:*" single-group color header
-  rm -rf preview binding "selected file" "temp prefix"-fzf-tab-*'
+  rm -rf preview binding preview-errors "selected file" "temp prefix"-fzf-tab-*'
   comptesteval "zstyle ':fzf-tab:*' debug-command $ZTST_srcdir/select -n 1 -h '\$#_ftb_headers' -q '\"\$_ftb_query\"'"
-0:preview and {_FTB_INIT_} expose the selected file and preserve literal placeholders
+0:preview and {_FTB_INIT_} preserve literal placeholders and run only for valid selections
 >line: {: {f} ./file}{}
 >file1 file1 ./file1 <DESCRIPTION>file</DESCRIPTION> {f}
 >file1 file1 ./file1 <DESCRIPTION>file</DESCRIPTION> {f}

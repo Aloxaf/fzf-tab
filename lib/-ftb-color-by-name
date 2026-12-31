@@ -1,0 +1,17 @@
+#!/hint/zsh
+emulate -L zsh -o extended_glob
+
+local ext=${1:t}
+local -a colors=( ${othercolors[(K)$1]} )
+while [[ $ext == *.* ]]; do
+  ext=${ext#*.}
+  colors+=( $extcolors[$ext] )
+done
+
+# Preserve the original lookup when patterns overlap (e.g. *.tar.gz and *.gz).
+if (( $#colors > 1 )); then
+  REPLY=$namecolors[(k)$1]
+else
+  REPLY=$colors[1]
+fi
+[[ -n $REPLY ]]

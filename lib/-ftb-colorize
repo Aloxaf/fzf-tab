@@ -7,11 +7,11 @@ local -a reply stat lstat
 # fzf-tab-lscolors::match-by $1 lstat follow
 zstat -A lstat -L -- $1
 # follow symlink
-(( lstat[3] & 0170000 )) && zstat -A stat -- $1 2>/dev/null
+(( (lstat[3] & 0170000) == 0120000 )) && zstat -A stat -- $1 2>/dev/null
 
 fzf-tab-lscolors::from-mode "$1" "$lstat[3]" $stat[3]
 # fall back to name
-[[ -z $REPLY ]] && fzf-tab-lscolors::from-name $1
+[[ -z $REPLY ]] && -ftb-color-by-name $1
 
 # If this is a symlink
 if [[ -n $lstat[14] ]]; then
@@ -24,7 +24,7 @@ if [[ -n $lstat[14] ]]; then
     zstat -A stat -- $rsv
     fzf-tab-lscolors::from-mode $rsv $stat[3]
     # fall back to name
-    [[ -z $REPLY ]] && fzf-tab-lscolors::from-name $rsv
+    [[ -z $REPLY ]] && -ftb-color-by-name $rsv
     rsv_color=$REPLY
   fi
   dpre=$'\033[0m\033['$sym_color'm'

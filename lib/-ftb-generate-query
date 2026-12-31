@@ -5,15 +5,29 @@ if zmodload -s zsh/pcre; then
 fi
 
 local key qtype tmp query_string
+local -a keys
 typeset -g _ftb_query=
 -ftb-zstyle -a query-string query_string || query_string=(prefix input first)
 for qtype in $query_string; do
+  if [[ $qtype == input ]]; then
+    local fv=${_ftb_compcap[1]#*$'\2'}
+    local -A v=("${(@0)fv}")
+    tmp=$v[PREFIX]
+    if (( $RBUFFER[(i)$v[SUFFIX]] != 1 )); then
+      tmp=${tmp/%$v[SUFFIX]}
+    fi
+    tmp=${${tmp#$v[hpre]}#$v[apre]}
+    [[ -n $tmp ]] || continue
+  elif [[ $qtype != prefix ]]; then
+    continue
+  fi
+
+  (( $#keys )) || keys=("${(@)_ftb_compcap%$'\2'*}")
   if [[ $qtype == prefix ]]; then
     # find the longest common prefix among descriptions
-    local -a keys=(${_ftb_compcap%$'\2'*})
     tmp=$keys[1]
     local MATCH match mbegin mend prefix=(${(s::)tmp})
-    for key in ${keys:1}; do
+    for key in "${(@)keys:1}"; do
       (( $#tmp )) || break
       [[ $key == $tmp* ]] && continue
       # interpose characters from the current common prefix and $key and see how
@@ -23,14 +37,12 @@ for qtype in $query_string; do
       tmp[$#MATCH/2+1,-1]=""
       prefix[$#MATCH/2+1,-1]=()
     done
-  elif [[ $qtype == input ]]; then
-    local fv=${_ftb_compcap[1]#*$'\2'}
-    local -A v=("${(@0)fv}")
-    tmp=$v[PREFIX]
-    if (( $RBUFFER[(i)$v[SUFFIX]] != 1 )); then
-      tmp=${tmp/%$v[SUFFIX]}
-    fi
-    tmp=${${tmp#$v[hpre]}#$v[apre]}
+  else
+    # Zsh can match words whose descriptions omit the input. Check what
+    # fzf will search, using its default smart-case behavior.
+    local pat="^*${(b)tmp}*"
+    [[ $tmp == *[[:upper:]]* ]] || pat="(#i)$pat"
+    (( $keys[(i)$~pat] <= $#keys )) && continue
   fi
   if (( $query_string[(I)longest] )); then
     (( $#tmp > $#_ftb_query )) && _ftb_query=$tmp

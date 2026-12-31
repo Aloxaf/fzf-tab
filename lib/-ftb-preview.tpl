@@ -1,10 +1,12 @@
 zmodload zsh/mapfile
-local -a _ftb_compcap=("${(@f)mapfile[__FTB_COMPCAP__]}")
-local -a _ftb_groups=("${(@f)mapfile[__FTB_GROUPS__]}")
+local _ftb_compcap_file=__FTB_COMPCAP__
+local _ftb_groups_file=__FTB_GROUPS__
+local -a _ftb_compcap=("${(@f)mapfile[$_ftb_compcap_file]}")
+local -a _ftb_groups=("${(@f)mapfile[$_ftb_groups_file]}")
 local bs=$'\2'
 
 # get description
-export desc=${${"$(<'{f}')"%$'\0'*}#*$'\0'}
+export desc=${${"$(<"$1")"%$'\0'*}#*$'\0'}
 # get ctxt for current completion
 local -A ctxt=("${(@0)${_ftb_compcap[(r)${(b)desc}$bs*]#*$bs}}")
 # get group

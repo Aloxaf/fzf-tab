@@ -83,6 +83,37 @@
 >C0:{.#def}
 >C0:{.#hij}
 
+  comptesteval '_tst() { compadd item1x item2x }'
+  comptest $'tst itx\C-b\t\t'
+0:extend the common prefix before offering matches in the middle of a word
+>line: {tst item}{x}
+>line: {tst item1x }{}
+>QUERY:{item}
+>C0:{item1x}
+>C0:{item2x}
+
+  comptesteval '_tst() { compadd "red hat" "red hut" }'
+  comptest $'tst "red h\t'
+0:offer matches inside an open double quote
+>line: {tst "red hat" }{}
+>QUERY:{red h}
+>C0:{red hat}
+>C0:{red hut}
+
+  comptest $'tst \'red ht\C-b\t'
+0:offer matches before a suffix inside an open single quote
+>line: {tst 'red hat' }{}
+>QUERY:{red h}
+>C0:{red hat}
+>C0:{red hut}
+
+  comptest $'tst $\'red h\'\t'
+0:offer matches in a closed ANSI-C quote
+>line: {tst $'red hat }{'}
+>QUERY:{red h}
+>C0:{red hat}
+>C0:{red hut}
+
   comptesteval '_tst() { compadd /home /usr /lib; compstate[insert]=menu }'
   comptest $'tst \t'
 0:force list

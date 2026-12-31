@@ -1,17 +1,14 @@
 #include "fzftab.mdh"
 #include "fzftab.pro"
-#include <stdarg.h>
+#include <limits.h>
+#include <stdbool.h>
+#include <stdint.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
-const char* get_color(char* file, const struct stat* sb);
-const char* colorize_from_mode(char* file, const struct stat* sb);
-const char* colorize_from_name(char* file);
-int compile_patterns(char* nam, char** list_colors);
-char* ftb_strcat(char* dst, int n, ...);
-
-/* Indixes into the terminal string arrays. */
+/* Indices into the terminal string arrays. */
 #define COL_NO 0
 #define COL_FI 1
 #define COL_DI 2
@@ -41,145 +38,252 @@ char* ftb_strcat(char* dst, int n, ...);
 #define NUM_COLS 25
 
 /* Names of the terminal strings. */
-static char* colnames[] = { "no", "fi", "di", "ln", "pi", "so", "bd", "cd", "or", "mi", "su", "sg",
-    "tw", "ow", "st", "ex", "lc", "rc", "ec", "tc", "sp", "ma", "hi", "du", "sa", NULL };
+static const char* const colnames[NUM_COLS] = { "no", "fi", "di", "ln", "pi", "so", "bd", "cd",
+    "or", "mi", "su", "sg", "tw", "ow", "st", "ex", "lc", "rc", "ec", "tc", "sp", "ma", "hi", "du",
+    "sa" };
 
 /* Default values. */
-static char* defcols[]
+static const char* const defcols[NUM_COLS]
     = { "0", "0", "1;31", "1;36", "33", "1;35", "1;33", "1;33", NULL, NULL, "37;41", "30;43",
           "30;42", "34;42", "37;44", "1;32", "\033[", "m", NULL, "0", "0", "7", NULL, NULL, "0" };
 
 static char* fzf_tab_module_version;
 
-struct pattern {
+struct glob_pattern {
+    size_t idx;
     Patprog pat;
-    char color[50];
+    char* color;
+};
+
+struct ext_entry {
+    size_t idx;
+    char* ext;
+    char* color;
 };
 
 static int opt_list_type = OPT_INVALID;
-static int pat_cnt = 0;
-static struct pattern* name_color = NULL;
-static char mode_color[NUM_COLS][20];
+static bool has_list_colors = false;
+static size_t glob_cnt = 0;
+static size_t rule_count = 0;
+static struct glob_pattern* glob_patterns = NULL;
+static size_t ext_cap = 0;
+static struct ext_entry* ext_table = NULL;
+static char* mode_color[NUM_COLS];
 
-// TODO: use ZLS_COLORS ?
-int compile_patterns(char* nam, char** list_colors)
+static char* ftb_join(const char* const* parts, size_t n)
 {
-    int i, j;
-    // clean old name_color and set pat_cnt = 0
-    if (pat_cnt != 0) {
-        while (--pat_cnt) {
-            freepatprog(name_color[pat_cnt].pat);
-        }
-        free(name_color);
-    }
-    // initialize mode_color with default value
-    for (i = 0; i < NUM_COLS; i++) {
-        if (defcols[i]) {
-            strcpy(mode_color[i], defcols[i]);
+    size_t total = 0;
+    for (size_t i = 0; i < n; i++) {
+        if (parts[i]) {
+            total += strlen(parts[i]);
         }
     }
-    // empty array, just return
-    if (list_colors == NULL) {
+
+    char* res = zalloc(total + 1);
+    char* p = res;
+    for (size_t i = 0; i < n; i++) {
+        if (parts[i]) {
+            size_t len = strlen(parts[i]);
+            memcpy(p, parts[i], len);
+            p += len;
+        }
+    }
+    *p = '\0';
+    return res;
+}
+
+#define FTB_JOIN(...)                                                                              \
+    ftb_join((const char* const[]) { __VA_ARGS__ },                                                \
+        sizeof((const char* const[]) { __VA_ARGS__ }) / sizeof(const char*))
+
+static inline bool is_ascii_alpha(char c)
+{
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+}
+
+static bool is_simple_ext(const char* pat)
+{
+    if (pat[0] != '*' || pat[1] != '.' || !pat[2]) {
+        return false;
+    }
+    for (const char* p = pat + 2; *p; p++) {
+        if (*p == Meta && p[1]) {
+            p++;
+        } else if (strchr("/*?[]<>()|#~^\\", *p)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static uint32_t ftb_hash(const char* s)
+{
+    uint32_t h = 2166136261u;
+    for (const unsigned char* p = (const unsigned char*)s; *p; p++) {
+        h ^= *p;
+        h *= 16777619u;
+    }
+    return h;
+}
+
+/* The table is at most half full, so probing always finds a match or an empty slot. */
+static struct ext_entry* ext_slot(const char* ext)
+{
+    size_t mask = ext_cap - 1;
+    size_t slot = ftb_hash(ext) & mask;
+    while (ext_table[slot].ext && strcmp(ext_table[slot].ext, ext)) {
+        slot = (slot + 1) & mask;
+    }
+    return &ext_table[slot];
+}
+
+static void free_patterns(void)
+{
+    if (glob_patterns) {
+        for (size_t i = 0; i < glob_cnt; i++) {
+            freepatprog(glob_patterns[i].pat);
+            zsfree(glob_patterns[i].color);
+        }
+        zfree(glob_patterns, rule_count * sizeof(*glob_patterns));
+        glob_patterns = NULL;
+        glob_cnt = 0;
+    }
+    if (ext_table) {
+        for (size_t i = 0; i < ext_cap; i++) {
+            zsfree(ext_table[i].ext);
+            zsfree(ext_table[i].color);
+        }
+        zfree(ext_table, ext_cap * sizeof(*ext_table));
+        ext_table = NULL;
+        ext_cap = 0;
+    }
+    for (int i = 0; i < NUM_COLS; i++) {
+        zsfree(mode_color[i]);
+        mode_color[i] = NULL;
+    }
+    rule_count = 0;
+    has_list_colors = false;
+}
+
+static void compile_glob(char* pat, const char* color, size_t idx)
+{
+    /* GNU dircolors uses a literal #, a repetition operator in extended globs. */
+    char literal_hash[] = "*[#]";
+    if (!strcmp(pat, "*#")) {
+        pat = literal_hash;
+    }
+    tokenize(pat);
+    remnulargs(pat);
+    Patprog prog = patcompile(pat, PAT_ZDUP, NULL);
+    if (prog) {
+        if (!glob_patterns) {
+            glob_patterns = zalloc(rule_count * sizeof(*glob_patterns));
+        }
+        glob_patterns[glob_cnt++] = (struct glob_pattern) { idx, prog, ztrdup(color) };
+    }
+}
+
+static int compile_patterns(char** list_colors)
+{
+    free_patterns();
+    if (!list_colors || !*list_colors) {
         return 0;
     }
 
-    // how many pattens?
-    while (list_colors[pat_cnt] != NULL) {
-        pat_cnt++;
+    rule_count = arrlen(list_colors);
+    /* zfree takes an int size. Rounding up the hash capacity uses < 4 slots per rule. */
+    if (rule_count > INT_MAX / (4 * sizeof(*ext_table))) {
+        return 1;
     }
-    name_color = zshcalloc(pat_cnt * sizeof(struct pattern));
+    for (int i = 0; i < NUM_COLS; i++) {
+        mode_color[i] = ztrdup(defcols[i]);
+    }
 
-    for (i = 0; i < pat_cnt; i++) {
+    for (size_t i = 0; i < rule_count; i++) {
         char* pat = ztrdup(list_colors[i]);
         char* color = strrchr(pat, '=');
-        if (color == NULL)
+        if (color == NULL) {
+            zsfree(pat);
             continue;
-        *color = '\0';
-        tokenize(pat);
-        remnulargs(pat);
+        }
+        *color++ = '\0';
+        has_list_colors = true;
 
-        // mode=color
-        bool skip = false;
-        for (j = 0; j < NUM_COLS; j++) {
-            if (strpfx(colnames[j], list_colors[i])) {
-                strcpy(mode_color[j], color + 1);
-                name_color[i].pat = NULL;
-                skip = true;
+        /* Even unknown two-letter capabilities are reserved for mode colors. */
+        if (is_ascii_alpha(pat[0]) && is_ascii_alpha(pat[1]) && pat[2] == '\0') {
+            for (int j = 0; j < NUM_COLS; j++) {
+                if (!strcmp(pat, colnames[j])) {
+                    zsfree(mode_color[j]);
+                    mode_color[j] = ztrdup(color);
+                    break;
+                }
             }
+        } else if (is_simple_ext(pat)) {
+            if (!ext_table) {
+                ext_cap = 2;
+                while (ext_cap < 2 * rule_count) {
+                    ext_cap *= 2;
+                }
+                ext_table = zshcalloc(ext_cap * sizeof(*ext_table));
+            }
+            struct ext_entry* entry = ext_slot(pat + 2);
+            if (!entry->ext) {
+                *entry = (struct ext_entry) { i, ztrdup(pat + 2), ztrdup(color) };
+            }
+        } else {
+            compile_glob(pat, color, i);
         }
-        if (skip) {
-            continue;
-        }
-
-        // name=color
-        if ((name_color[i].pat = patcompile(pat, PAT_ZDUP, NULL))) {
-            strcpy(name_color[i].color, color + 1);
-        }
-
-        free(pat);
+        zfree(pat, strlen(list_colors[i]) + 1);
     }
+
     return 0;
 }
 
-static char get_suffix(char* file, const struct stat* sb)
+static const char* colorize_from_name(const char* file)
 {
-    struct stat sb2;
-    mode_t filemode = sb->st_mode;
+    size_t best_idx = SIZE_MAX;
+    const char* best_color = NULL;
 
-    if (S_ISLNK(filemode))
-        if (strpfx(mode_color[COL_LN], "target")) {
-            if (stat(file, &sb2) == -1) {
-                return '@';
+    if (ext_table != NULL) {
+        const char* base = strrchr(file, '/');
+        const char* p = base ? base + 1 : file;
+        while ((p = strchr(p, '.')) != NULL) {
+            p++;
+            if (*p == '\0') {
+                break;
             }
-            return get_suffix(file, &sb2);
-        } else {
-            return '@';
-        }
-    else
-        return file_type(filemode);
-}
-
-const char* get_color(char* file, const struct stat* sb)
-{
-    // no list-colors, return NULL
-    if (pat_cnt == 0) {
-        return NULL;
-    }
-    const char* ret;
-    if ((ret = colorize_from_mode(file, sb)) || (ret = colorize_from_name(file))) {
-        return ret;
-    }
-    return mode_color[COL_FI];
-}
-
-const char* colorize_from_name(char* file)
-{
-    int i;
-    for (i = 0; i < pat_cnt; i++) {
-        if (name_color && name_color[i].pat && pattry(name_color[i].pat, file)) {
-            return name_color[i].color;
+            const struct ext_entry* e = ext_slot(p);
+            if (e->ext && e->idx < best_idx) {
+                best_idx = e->idx;
+                best_color = e->color;
+            }
         }
     }
-    return NULL;
+
+    /*
+     * glob_patterns is in ascending idx order, so stopping at best_idx
+     * preserves exact earliest-rule priority across extension and glob rules.
+     */
+    for (size_t i = 0; i < glob_cnt && glob_patterns[i].idx < best_idx; i++) {
+        if (pattry(glob_patterns[i].pat, (char*)file)) {
+            return glob_patterns[i].color;
+        }
+    }
+
+    return best_color;
 }
 
-const char* colorize_from_mode(char* file, const struct stat* sb)
+static const char* colorize_from_mode(const char* file, const struct stat* sb)
 {
-    struct stat sb2;
-
     switch (sb->st_mode & S_IFMT) {
     case S_IFDIR:
-        return mode_color[COL_DI];
-    case S_IFLNK: {
-        if (strpfx(mode_color[COL_LN], "target")) {
-            if (stat(file, &sb2) == -1) {
-                return mode_color[COL_OR];
-            }
-            return get_color(file, &sb2);
-        } else {
-          return mode_color[COL_LN];
+        if (sb->st_mode & S_IWOTH) {
+            return (sb->st_mode & S_ISVTX) ? mode_color[COL_TW] : mode_color[COL_OW];
         }
-    }
+        if (sb->st_mode & S_ISVTX) {
+            return mode_color[COL_ST];
+        }
+        return mode_color[COL_DI];
     case S_IFIFO:
         return mode_color[COL_PI];
     case S_IFSOCK:
@@ -196,19 +300,19 @@ const char* colorize_from_mode(char* file, const struct stat* sb)
         return mode_color[COL_SU];
     } else if (sb->st_mode & S_ISGID) {
         return mode_color[COL_SG];
-        // tw ow st ??
-    } else if (sb->st_mode & S_IXUSR) {
+    } else if (S_ISREG(sb->st_mode) && (sb->st_mode & (S_IXUSR | S_IXGRP | S_IXOTH))) {
         return mode_color[COL_EX];
     }
 
-    /* Check for suffix alias */
-    size_t len = strlen(file);
-    /* shortest valid suffix format is a.b */
+    /* Check for suffix alias on the basename (shortest valid form is a.b). */
+    const char* base = strrchr(file, '/');
+    base = base ? base + 1 : file;
+    size_t len = strlen(base);
     if (len > 2) {
-        const char* suf = file + len - 1;
-        while (suf > file + 1) {
+        const char* suf = base + len - 1;
+        while (suf > base + 1) {
             if (suf[-1] == '.') {
-                if (sufaliastab->getnode(sufaliastab, suf)) {
+                if (sufaliastab->getnode(sufaliastab, (char*)suf)) {
                     return mode_color[COL_SA];
                 }
                 break;
@@ -220,264 +324,276 @@ const char* colorize_from_mode(char* file, const struct stat* sb)
     return NULL;
 }
 
+static const char* get_color(const char* file, const struct stat* sb)
+{
+    if (!has_list_colors) {
+        return NULL;
+    }
+    const char* ret;
+    if ((ret = colorize_from_mode(file, sb)) || (ret = colorize_from_name(file))) {
+        return ret;
+    }
+    return mode_color[COL_FI];
+}
+
 struct {
     char** array;
     size_t len;
     size_t size;
 } ftb_compcap;
 
+static char* strip_newlines(const char* s)
+{
+    char* out = zalloc(strlen(s) + 1);
+    char* dst = out;
+    for (; *s; s++) {
+        if (*s != '\n') {
+            *dst++ = *s;
+        }
+    }
+    *dst = '\0';
+    return out;
+}
+
 // Usage:
-// initialize               fzf-tab-generate-compcap -i
-// output to _ftb_compcap   fzf-tab-generate-compcap -o
-// add a entry              fzf-tab-generate-compcap word desc opts
+// initialize               fzf-tab-compcap-generate -i
+// output to _ftb_compcap   fzf-tab-compcap-generate -o
+// add entries              fzf-tab-compcap-generate words dscrs opts
 static int bin_fzf_tab_compcap_generate(char* nam, char** args, Options ops, UNUSED(int func))
 {
-    int i;
-
     if (OPT_ISSET(ops, 'o')) {
-        // write final result to _ftb_compcap
+        if (ftb_compcap.array == NULL) {
+            ftb_compcap.array = zshcalloc(sizeof(char*));
+        }
         setaparam("_ftb_compcap", ftb_compcap.array);
         ftb_compcap.array = NULL;
+        ftb_compcap.len = 0;
+        ftb_compcap.size = 0;
         return 0;
     } else if (OPT_ISSET(ops, 'i')) {
-        // init
-        if (ftb_compcap.array)
+        if (ftb_compcap.array) {
             freearray(ftb_compcap.array);
+        }
         ftb_compcap.array = zshcalloc(1024 * sizeof(char*));
-        ftb_compcap.len = 0, ftb_compcap.size = 1024;
+        ftb_compcap.len = 0;
+        ftb_compcap.size = 1024;
         return 0;
     }
     if (ftb_compcap.array == NULL) {
         zwarnnam(nam, "please initialize it first");
         return 1;
     }
+    if (!args[0] || !args[1] || !args[2]) {
+        zwarnnam(nam, "wrong argument");
+        return 1;
+    }
 
-    // get paramaters
     char **words = getaparam(args[0]), **dscrs = getaparam(args[1]), *opts = getsparam(args[2]);
     if (!words || !dscrs || !opts) {
         zwarnnam(nam, "wrong argument");
         return 1;
     }
 
-    char *bs = metafy("\2", 1, META_DUP), *nul = metafy("\0word\0", 6, META_DUP);
+    static const char nul_word[] = { Meta, ' ', 'w', 'o', 'r', 'd', Meta, ' ', '\0' };
     size_t dscrs_cnt = arrlen(dscrs);
 
-    for (i = 0; words[i]; i++) {
-        // TODO: replace '\n'
-        char* dscr = i < dscrs_cnt ? dscrs[i] : words[i];
-        char *buffer = ftb_strcat(NULL, 5, dscr, bs, opts, nul, words[i]);
-        ftb_compcap.array[ftb_compcap.len++] = buffer;
+    for (size_t i = 0; words[i]; i++) {
+        char* clean_dscr = NULL;
+        const char* dscr = words[i];
+        if (i < dscrs_cnt && *dscrs[i]) {
+            dscr = dscrs[i];
+            if (strchr(dscr, '\n')) {
+                clean_dscr = strip_newlines(dscr);
+                dscr = clean_dscr;
+            }
+        }
+
+        ftb_compcap.array[ftb_compcap.len++] = FTB_JOIN(dscr, "\2", opts, nul_word, words[i]);
+        if (clean_dscr) {
+            zfree(clean_dscr, strlen(dscrs[i]) + 1);
+        }
 
         if (ftb_compcap.len == ftb_compcap.size) {
-            ftb_compcap.array
-                = zrealloc(ftb_compcap.array, (1024 + ftb_compcap.size) * sizeof(char*));
-            ftb_compcap.size += 1024;
-            memset(ftb_compcap.array + ftb_compcap.size - 1024, 0, 1024 * sizeof(char*));
+            size_t new_size = ftb_compcap.size * 2;
+            ftb_compcap.array = zrealloc(ftb_compcap.array, new_size * sizeof(char*));
+            memset(ftb_compcap.array + ftb_compcap.size, 0,
+                (new_size - ftb_compcap.size) * sizeof(char*));
+            ftb_compcap.size = new_size;
         }
     }
-
-    zsfree(bs);
-    zsfree(nul);
 
     return 0;
 }
 
-// cat n string, return the pointer to the new string
-// dst will be reallocated if is not big enough
-// if dst is NULL, it will be allocated
-char* ftb_strcat(char* dst, int n, ...)
-{
-    int i, idx;
-
-    va_list valist;
-    va_start(valist, n);
-
-    char* final = dst ? zrealloc(dst, 128) : zalloc(128);
-    size_t size = 128, max_len = 128 - 1;
-    dst = final;
-
-    for (i = 0, idx = 0; i < n; i++) {
-        char* src = va_arg(valist, char*);
-        if (src == NULL)
-            continue;
-        for (; *src != '\0'; dst++, src++, idx++) {
-            if (idx == max_len) {
-                size += size / 2;
-                final = zrealloc(final, size);
-                max_len = size - 1;
-                dst = &final[idx];
-            }
-            *dst = *src;
-        }
-    }
-    *dst = '\0';
-    va_end(valist);
-
-    return final;
-}
-
 struct file_color {
-    char *fc_begin;
-    char *fc_end;
-    char *sc;
-    char *suffix;
+    char* begin;
+    char* link;
+    char suffix[2];
 };
 
-// accept an
-static struct file_color* fzf_tab_colorize(char* file)
+static void fzf_tab_colorize(const char* meta_file, struct file_color* fc, const char* reset)
 {
-    struct file_color *fc = zalloc(sizeof(struct file_color));
-
-    file = unmeta(file);
-
+    const char* raw_file = unmeta(meta_file);
     struct stat sb;
-    if (lstat(file, &sb) == -1) {
-        return NULL;
+    if (lstat(raw_file, &sb) == -1) {
+        return;
     }
 
-    char suffix[2] = {0};
-    if (isset(opt_list_type)) {
-        suffix[0] = get_suffix(file, &sb);
-        if (suffix[0] == ' ')
-            suffix[0] = '\0';
-    }
-    const char* color = get_color(file, &sb);
+    const char* color;
+    if (has_list_colors && S_ISLNK(sb.st_mode)) {
+        bool follow_target = mode_color[COL_LN] && !strcmp(mode_color[COL_LN], "target");
+        struct stat target_sb;
+        bool target_ok = (stat(raw_file, &target_sb) == 0);
 
-    char* symlink = NULL;
-    const char* symcolor = "";
-    if ((sb.st_mode & S_IFMT) == S_IFLNK) {
-        symlink = zshcalloc(PATH_MAX);
-        size_t end = readlink(file, symlink, PATH_MAX);
-        symlink[end] = '\0';
-        if (stat(file, &sb) == -1) {
-            symcolor = mode_color[COL_OR];
+        /* Consume raw_file before calling get_color() so unmeta()'s static buffer is never reused. */
+        char linkbuf[PATH_MAX];
+        ssize_t linklen = readlink(raw_file, linkbuf, sizeof(linkbuf) - 1);
+        char resolved_buf[PATH_MAX];
+        char* resolved = target_ok ? realpath(raw_file, resolved_buf) : NULL;
+
+        const char* symcolor;
+        if (!target_ok) {
+            if (mode_color[COL_OR]) {
+                color = mode_color[COL_OR];
+            } else if (follow_target) {
+                color = "";
+            } else {
+                color = mode_color[COL_LN];
+            }
+            symcolor = color;
         } else {
-            char tmp[PATH_MAX];
-            realpath(file, tmp);
-            symcolor = get_color(file, &sb);
+            if (resolved) {
+                char* meta_target = metafy(resolved, -1, META_DUP);
+                symcolor = get_color(meta_target, &target_sb);
+                zsfree(meta_target);
+            } else {
+                symcolor = get_color(meta_file, &target_sb);
+            }
+            color = follow_target ? symcolor : mode_color[COL_LN];
+            if (follow_target) {
+                sb = target_sb;
+            }
+        }
+
+        if (linklen >= 0) {
+            linkbuf[linklen] = '\0';
+            char* meta_link = metafy(linkbuf, (int)linklen, META_DUP);
+            fc->link = FTB_JOIN(mode_color[COL_LC], symcolor, mode_color[COL_RC], meta_link, reset);
+            zsfree(meta_link);
+        }
+    } else {
+        color = get_color(meta_file, &sb);
+    }
+
+    if (isset(opt_list_type)) {
+        char suffix = file_type(sb.st_mode);
+        if (suffix != ' ') {
+            fc->suffix[0] = suffix;
         }
     }
-
     if (color != NULL) {
-        fc->fc_begin = ftb_strcat(NULL, 3, mode_color[COL_LC], color, mode_color[COL_RC]);
-        fc->fc_end = ftb_strcat(NULL, 3, mode_color[COL_LC], "0", mode_color[COL_RC]);
-    } else {
-        fc->fc_begin = ztrdup("");
-        fc->fc_end = ztrdup("");
+        fc->begin = FTB_JOIN(mode_color[COL_LC], color, mode_color[COL_RC]);
     }
-
-    fc->suffix = ztrdup(suffix);
-
-    if (symlink != NULL) {
-        fc->sc = ftb_strcat(NULL, 7, mode_color[COL_LC], symcolor, mode_color[COL_RC],
-                              symlink, mode_color[COL_LC], "0", mode_color[COL_RC]);
-        free(symlink);
-    } else {
-        fc->sc = ztrdup("");
-    }
-
-    fc->fc_begin = metafy(fc->fc_begin, -1, META_REALLOC);
-    fc->fc_end = metafy(fc->fc_end, -1, META_REALLOC);
-    fc->sc = metafy(fc->sc, -1, META_REALLOC);
-    fc->suffix = metafy(fc->suffix, -1, META_REALLOC);
-
-    return fc;
 }
 
 static int bin_fzf_tab_candidates_generate(char* nam, char** args, Options ops, UNUSED(int func))
 {
-    int i, j;
-
     if (OPT_ISSET(ops, 'i')) {
-        // compile list_colors pattern
         if (*args == NULL) {
             zwarnnam(nam, "please specify an array");
             return 1;
-        } else {
-            char** array = getaparam(*args);
-            return compile_patterns(nam, array);
         }
+        char** array = getaparam(*args);
+        return compile_patterns(array);
     }
 
     char **ftb_compcap = getaparam("_ftb_compcap"), **group_colors = getaparam("group_colors"),
          *default_color = getsparam("default_color"), *prefix = getsparam("prefix");
 
-    size_t group_colors_len = arrlen(group_colors);
+    if (ftb_compcap == NULL) {
+        setaparam("tcandidates", zshcalloc(sizeof(char*)));
+        return 0;
+    }
+
+    size_t group_colors_len = group_colors ? arrlen(group_colors) : 0;
     size_t ftb_compcap_len = arrlen(ftb_compcap);
     int index_width = snprintf(NULL, 0, "%zu", ftb_compcap_len);
 
-    char *bs = metafy("\b", 1, META_DUP), *nul = metafy("\0", 1, META_DUP),
-         *soh = metafy("\2", 1, META_DUP);
+    static const char nul[] = { Meta, ' ', '\0' };
 
-    char **candidates = zshcalloc(sizeof(char*) * (ftb_compcap_len + 1)),
-         *filepath = zshcalloc(PATH_MAX * sizeof(char)), *dpre = zshcalloc(128),
-         *dsuf = zshcalloc(128);
+    char** candidates = zshcalloc(sizeof(char*) * (ftb_compcap_len + 1));
+    char* reset = has_list_colors ? FTB_JOIN(mode_color[COL_LC], "0", mode_color[COL_RC]) : NULL;
+    bool is_colorful = false;
 
-    for (i = 0; i < ftb_compcap_len; i++) {
+    for (size_t i = 0; i < ftb_compcap_len; i++) {
         char *word = "", *group = NULL, *realdir = NULL;
-        strcpy(dpre, "");
-        strcpy(dsuf, "");
 
-        // extract all the variables what we need
-        char** compcap = sepsplit(ftb_compcap[i], soh, 1, 0);
-        char* desc = compcap[0];
-        char** info = sepsplit(compcap[1], nul, 1, 0);
+        char** compcap = sepsplit(ftb_compcap[i], "\2", 1, 0);
+        char* desc = compcap[0] ? compcap[0] : "";
+        char** info = (compcap[0] && compcap[1]) ? sepsplit(compcap[1], (char*)nul, 1, 0) : NULL;
 
-        for (j = 0; info[j]; j += 2) {
-            if (!strcmp(info[j], "word")) {
-                word = info[j + 1];
-                // unquote word
-                parse_subst_string(word);
-                remnulargs(word);
-                untokenize(word);
-            } else if (!strcmp(info[j], "group")) {
-                group = info[j + 1];
-            } else if (!strcmp(info[j], "realdir")) {
-                realdir = info[j + 1];
+        if (info) {
+            for (size_t j = 0; info[j] && info[j + 1]; j += 2) {
+                if (!strcmp(info[j], "word")) {
+                    word = info[j + 1];
+                } else if (!strcmp(info[j], "group")) {
+                    group = info[j + 1];
+                } else if (!strcmp(info[j], "realdir")) {
+                    realdir = info[j + 1];
+                }
             }
         }
 
-        // add character and color to describe the type of the files
+        struct file_color fc = { 0 };
         if (realdir) {
-            filepath = ftb_strcat(filepath, 2, realdir, word);
-            struct file_color *fc = fzf_tab_colorize(filepath);
-            if (fc != NULL) {
-                dpre = ftb_strcat(dpre, 2, fc->fc_end, fc->fc_begin);
-                if (fc->sc[0] != '\0') {
-                    dsuf = ftb_strcat(dsuf, 4, fc->fc_end, fc->suffix, " -> ", fc->sc);
-                } else {
-                    dsuf = ftb_strcat(dsuf, 2, fc->fc_end, fc->suffix);
-                }
-                if (dpre[0] != '\0') {
-                    setiparam("colorful", 1);
-                }
-                free(fc);
+            if (*word) {
+                int one = noerrs, oef = errflag;
+                noerrs = 1;
+                parse_subst_string(word);
+                remnulargs(word);
+                untokenize(word);
+                noerrs = one;
+                errflag = oef | (errflag & ERRFLAG_INT);
+            }
+
+            char* filepath = FTB_JOIN(realdir, word);
+            fzf_tab_colorize(filepath, &fc, reset);
+            zsfree(filepath);
+            if (fc.begin) {
+                is_colorful = true;
             }
         }
 
         char index[32];
-        snprintf(index, sizeof(index), "%0*d", index_width, i + 1);
+        snprintf(index, sizeof(index), "%0*zu", index_width, i + 1);
 
-        // add color to description if they have group index
+        const char* end = fc.begin ? reset : NULL;
+        const char* arrow = fc.link ? " -> " : NULL;
         if (group) {
-            // use strtol ?
-            int group_index = atoi(group);
-            char* color = group_index > group_colors_len ? "" : group_colors[group_index - 1];
-            // add prefix
-            candidates[i] = ftb_strcat(
-                NULL, 13, group, bs, color, prefix, dpre, nul, group, bs, desc, nul, dsuf, nul, index);
+            long group_index = strtol(group, NULL, 10);
+            const char* color = (group_index > 0 && (size_t)group_index <= group_colors_len)
+                ? group_colors[group_index - 1]
+                : "";
+            candidates[i] = FTB_JOIN(group, "\b", color, prefix, end, fc.begin, nul, group,
+                "\b", desc, nul, end, fc.suffix, arrow, fc.link, nul, index);
         } else {
-            candidates[i] = ftb_strcat(NULL, 8, default_color, dpre, nul, desc, nul, dsuf, nul, index);
+            candidates[i] = FTB_JOIN(default_color, end, fc.begin, nul, desc, nul,
+                end, fc.suffix, arrow, fc.link, nul, index);
         }
 
-        freearray(info);
+        zsfree(fc.begin);
+        zsfree(fc.link);
+        if (info) {
+            freearray(info);
+        }
         freearray(compcap);
     }
 
+    zsfree(reset);
+    if (is_colorful) {
+        setiparam("colorful", 1);
+    }
     setaparam("tcandidates", candidates);
-    zsfree(dpre);
-    zsfree(dsuf);
-    zsfree(filepath);
 
     return 0;
 }
@@ -524,6 +640,13 @@ int cleanup_(UNUSED(Module m)) { return setfeatureenables(m, &module_features, N
 
 int finish_(UNUSED(Module m))
 {
+    free_patterns();
+    if (ftb_compcap.array) {
+        freearray(ftb_compcap.array);
+        ftb_compcap.array = NULL;
+        ftb_compcap.len = 0;
+        ftb_compcap.size = 0;
+    }
     printf("fzf-tab module unloaded.\n");
     fflush(stdout);
     return 0;

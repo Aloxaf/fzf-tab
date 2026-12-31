@@ -8,12 +8,20 @@ on:
     branches:
       - master
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     runs-on: macos-latest
+    timeout-minutes: 15
     steps:
       - name: checkout
-        uses: actions/checkout@v1
+        uses: actions/checkout@v7
         with:
           fetch-depth: 1
 
@@ -25,6 +33,9 @@ jobs:
 
       - name: build binary module
         run: zsh -fc 'source ./fzf-tab.zsh && build-fzf-tab-module'
+
+      - name: verify binary module is loaded
+        run: zsh -fc 'source ./fzf-tab.zsh && zmodload -e aloxaf/fzftab'
 
       #- name: test binary module
       #  run: cd test && zsh -f runtests.zsh fzftab.ztst

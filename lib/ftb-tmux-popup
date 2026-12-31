@@ -52,12 +52,19 @@ comp_lines=$(( ${#${(f)mapfile[$tmp_dir/completions.$$]}} + $popup_pad[2] ))
 if (( comp_lines <= 500 )); then
   comp_length=0
   for line in ${(f)mapfile[$tmp_dir/completions.$$]}; do
+    (( $+IN_FZF_TAB )) && line=${line%$'\0'*}
     length=${(m)#${(S)line//$'\x1b['[0-9]#*m}}
     (( length >= comp_length )) && comp_length=$length
   done
 else
   # FIXME: can't get the correct width of CJK characters.
-  comp_length=$( command perl -ne 's/\x1b\[[0-9;]*m//g;s/\x00//g; $m= length() if $m < length(); END { print $m }' < $tmp_dir/completions.$$ )
+  comp_length=$( IN_FZF_TAB=${+IN_FZF_TAB} command perl -ne '
+    s/\x00\d+$// if $ENV{IN_FZF_TAB};
+    s/\x1b\[[0-9;]*m//g;
+    s/\x00//g;
+    $m = length() if $m < length();
+    END { print $m }
+  ' < $tmp_dir/completions.$$ )
 fi
 comp_length=$(( comp_length + $popup_pad[1] ))
 

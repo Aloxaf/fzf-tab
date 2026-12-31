@@ -166,6 +166,60 @@
 >NO:{alpha}
 >NO:{beta}
 
+  comptesteval '_tst() { compadd -X "local head" topic; compadd -X head topic }'
+  comptest $'tst top\t'
+  comptesteval '_tst() { compadd -X external false; compadd -Q -X builtin false }'
+  comptest $'tst fals\t'
+0:one insertion shared by multiple groups completes without opening fzf
+>line: {tst topic }{}
+>line: {tst false }{}
+
+  comptesteval '_tst() { compadd -X tag -M "r:|/=* r:|=*" v1.0.0; compadd -X tag v1.0.0 other }'
+  comptest $'tst v1.0\t'
+  comptest $'tst \t'
+0:matching the same tag with and without a matcher gives one result
+>line: {tst v1.0.0 }{}
+>line: {tst other }{}
+>QUERY:{}
+>C1:{other}
+>C1:{v1.0.0}
+
+  comptesteval '
+  mkdir -p dir1/unique dir2/unique dir2/other
+  _tst() { compadd -fW dir1/ unique; compadd -fW dir2/ unique other }'
+  comptest $'tst uni\t'
+  comptest $'tst \t'
+  comptesteval 'rmdir dir1/unique dir2/unique dir2/other'
+0:the same directory under two lookup paths gives one result
+>line: {tst unique/}{}
+>line: {tst other/}{}
+>QUERY:{}
+>C0:{other/}
+>C0:{unique/}
+
+  comptesteval '
+  _tst() {
+    compadd -X "<DESCRIPTION>group1</DESCRIPTION>" -s _suffix1 result
+    compadd -X "<DESCRIPTION>group2</DESCRIPTION>" -s _suffix2 result
+  }
+  zstyle ":fzf-tab:*:tst:*" fzf-flags -n 2
+  zstyle ":fzf-tab:*:tst:*" show-group brief'
+  comptest $'tst \t'
+  comptesteval 'zstyle -d ":fzf-tab:*:tst:*" show-group'
+0:identical words in different groups offer both suffixes on the first Tab (#191)
+>line: {tst result_suffix2 }{}
+>QUERY:{result}
+>DESCRIPTION:{group1}
+>DESCRIPTION:{group2}
+>C1:{·result}
+>C2:{·result}
+
+  comptesteval '_tst() { compadd -X section1 -P "1 " page; compadd -X section5 -P "5 " page }'
+  comptest $'tst \t' | grep '^line:'
+  comptesteval 'zstyle -d ":fzf-tab:*:tst:*" fzf-flags'
+0:insert the selected man section before the page name (#520)
+>line: {tst 5 page }{}
+
   comptesteval 'zstyle ":completion:*" menu true'
   comptest $': d\t'
 0:prefix
@@ -213,6 +267,20 @@
 >C0:{c}
 >C0:{b}
 >C0:{a}
+
+  comptesteval '
+  _tst() { local -a labels=(same same same); compadd -d labels bravo bravo alpha }
+  zstyle ":fzf-tab:*:tst:*" fzf-flags -n 2'
+  comptest $'tst \t'
+  comptesteval 'zstyle ":fzf-tab:*:tst:*" fzf-flags -n 1,2'
+  comptest $'tst \t' | grep '^line:'
+  comptesteval 'zstyle -d ":fzf-tab:*:tst:*" fzf-flags'
+0:sort false keeps distinct matches with the same label and removes exact duplicates
+>line: {tst alpha }{}
+>QUERY:{same}
+>C0:{same}
+>C0:{same}
+>line: {tst alpha bravo }{}
 
   comptesteval '_tst() { compset -q; compadd abc1x abc2x }'
   comptest $'tst "ls abcx next"\C-b\C-b\C-b\C-b\C-b\C-b\C-b\t'
@@ -472,7 +540,7 @@
         *) continue ;;
       esac
       # Only the first row should invoke the command.
-      for row in "$first" "" "file2" "$(printf "\0 file1\0")"; do
+      for row in "$first" "" "file2" "$(printf "\0 file1\0\0%s" 1)" "$first"x; do
         print -rn -- "$row" > "$selection"
         zsh -fu -o shwordsplit -o shglob -o globsubst -c "${cmd//\{f\}/${(q)selection}}" 2>>preview-errors ||
           print failed >>preview-errors
@@ -485,6 +553,21 @@
 >line: {: {f} ./file}{}
 >file1 file1 ./file1 <DESCRIPTION>file</DESCRIPTION> {f}
 >file1 file1 ./file1 <DESCRIPTION>file</DESCRIPTION> {f}
+
+  comptesteval '
+  _tst() { compadd -X section2 shmat shmctl; compadd -X section3p shmctl }
+  zstyle ":fzf-tab:*:tst:*" show-group quiet
+  last-fzf() { tail -n 1 | fake-fzf "$@" }
+  zstyle ":fzf-tab:*:tst:*" fzf-command last-fzf
+  zstyle ":fzf-tab:*:tst:*" fzf-preview "print -r -- \$group \$word > preview"
+  zstyle ":fzf-tab:*:tst:*" fzf-bindings "ctrl-x:execute-silent:{_FTB_INIT_}print -r -- \$group \$word > binding"'
+  comptest $'tst shm\t'
+  cat preview binding preview-errors
+  comptesteval 'unfunction last-fzf; zstyle -d ":fzf-tab:*:tst:*"'
+0:preview and {_FTB_INIT_} use the selected section even when the words are identical (#263)
+>line: {tst shm}{}
+>section3p shmctl
+>section3p shmctl
 
   comptesteval 'zstyle ":fzf-tab:*" fzf-preview "print -r -- \"\$realpath\" > preview"'
   comptesteval 'mkdir "dir with =eq" && touch "dir with =eq"/file{1,2}'

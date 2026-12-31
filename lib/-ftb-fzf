@@ -53,7 +53,7 @@ local ftb_init=". ${(q)tmp_dir}/ftb_preview_init.$$ {f}"$'\n'
 binds=${binds//{_FTB_INIT_}/$ftb_init}
 
 local -i header_lines=$#_ftb_headers
-local -i lines=$(( $#_ftb_compcap + fzf_pad + header_lines ))
+local -i lines=$(( $#_ftb_complist + fzf_pad + header_lines ))
 local reload_command="$commands[zsh] -f $FZF_TAB_HOME/lib/ftb-switch-group $$ $header_lines $normalized_active_group_style $tmp_dir"
 
 # detect if we will use tmux popup
@@ -98,6 +98,7 @@ FZF_DEFAULT_OPTS=$fzf_default_opts FZF_DEFAULT_OPTS_FILE=$fzf_default_opts_file 
   --layout=reverse \
   --multi \
   --nth=2,3 \
+  --with-nth=1..3 \
   --print-query \
   --query=$_ftb_query \
   --tiebreak=begin \

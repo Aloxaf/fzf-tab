@@ -338,6 +338,8 @@ static struct file_color* fzf_tab_colorize(char* file)
     char suffix[2] = {0};
     if (isset(opt_list_type)) {
         suffix[0] = get_suffix(file, &sb);
+        if (suffix[0] == ' ')
+            suffix[0] = '\0';
     }
     const char* color = get_color(file, &sb);
 
@@ -402,6 +404,7 @@ static int bin_fzf_tab_candidates_generate(char* nam, char** args, Options ops, 
 
     size_t group_colors_len = arrlen(group_colors);
     size_t ftb_compcap_len = arrlen(ftb_compcap);
+    int index_width = snprintf(NULL, 0, "%zu", ftb_compcap_len);
 
     char *bs = metafy("\b", 1, META_DUP), *nul = metafy("\0", 1, META_DUP),
          *soh = metafy("\2", 1, META_DUP);
@@ -409,9 +412,6 @@ static int bin_fzf_tab_candidates_generate(char* nam, char** args, Options ops, 
     char **candidates = zshcalloc(sizeof(char*) * (ftb_compcap_len + 1)),
          *filepath = zshcalloc(PATH_MAX * sizeof(char)), *dpre = zshcalloc(128),
          *dsuf = zshcalloc(128);
-
-    char* first_word = NULL;
-    int same_word = 1;
 
     for (i = 0; i < ftb_compcap_len; i++) {
         char *word = "", *group = NULL, *realdir = NULL;
@@ -437,13 +437,6 @@ static int bin_fzf_tab_candidates_generate(char* nam, char** args, Options ops, 
             }
         }
 
-        // check if all the words are the same
-        if (first_word == NULL) {
-            first_word = ztrdup(word);
-        } else if (same_word && strcmp(word, first_word) != 0) {
-            same_word = 0;
-        }
-
         // add character and color to describe the type of the files
         if (realdir) {
             filepath = ftb_strcat(filepath, 2, realdir, word);
@@ -462,33 +455,29 @@ static int bin_fzf_tab_candidates_generate(char* nam, char** args, Options ops, 
             }
         }
 
-        char* result = zshcalloc(256 * sizeof(char));
+        char index[32];
+        snprintf(index, sizeof(index), "%0*d", index_width, i + 1);
 
         // add color to description if they have group index
         if (group) {
             // use strtol ?
             int group_index = atoi(group);
-            char* color = group_index >= group_colors_len ? "" : group_colors[group_index - 1];
+            char* color = group_index > group_colors_len ? "" : group_colors[group_index - 1];
             // add prefix
-            result = ftb_strcat(
-                result, 11, group, bs, color, prefix, dpre, nul, group, bs, desc, nul, dsuf);
+            candidates[i] = ftb_strcat(
+                NULL, 13, group, bs, color, prefix, dpre, nul, group, bs, desc, nul, dsuf, nul, index);
         } else {
-            result = ftb_strcat(result, 6, default_color, dpre, nul, desc, nul, dsuf);
+            candidates[i] = ftb_strcat(NULL, 8, default_color, dpre, nul, desc, nul, dsuf, nul, index);
         }
-        // quotedzputs(result, stdout);
-        // putchar('\n');
-        candidates[i] = result;
 
         freearray(info);
         freearray(compcap);
     }
 
     setaparam("tcandidates", candidates);
-    setiparam("same_word", same_word);
     zsfree(dpre);
     zsfree(dsuf);
     zsfree(filepath);
-    zsfree(first_word);
 
     return 0;
 }
@@ -524,7 +513,7 @@ int enables_(Module m, int** enables) { return handlefeatures(m, &module_feature
 
 int boot_(UNUSED(Module m))
 {
-    fzf_tab_module_version = ztrdup("0.2.2");
+    fzf_tab_module_version = ztrdup("0.2.3");
     // different zsh version may have different value of list_type's index
     // so query it dynamically
     opt_list_type = optlookup("list_types");

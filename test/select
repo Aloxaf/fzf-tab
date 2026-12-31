@@ -26,7 +26,7 @@ done
 lines[1,headers]=()
 
 for i in {1..$#lines}; do
-    print -r -- ${lines[i]//$'\0'}"<EC>" >&2
+    print -r -- ${${lines[i]%$'\0'*}//$'\0'}"<EC>" >&2
 done
 
 if [[ $range != QUERY ]]; then

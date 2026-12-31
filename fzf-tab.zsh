@@ -13,9 +13,10 @@ builtin unalias -m '[^+]*'
 -ftb-compadd() {
   # parse all options
   local -A apre hpre dscrs _oad _mesg
-  local -a isfile _opts __ expl fpre
+  local -a isfile _opts _match_opts _quote __ expl fpre
   zparseopts -a _opts P:=apre p:=hpre d:=dscrs X+:=expl O:=_oad A:=_oad D:=_oad f=isfile \
-             i: S: s: I: x:=_mesg r: R: W+:=fpre F: M+: E: q e Q n U C \
+             i: S: s: I: x:=_mesg r: R: W+:=fpre F:=_match_opts M+:=_match_opts E:=_match_opts \
+             q e Q=_quote n=_match_opts U C=_match_opts \
              J:=__ V:=__ a=__ l=__ k=__ o::=__ 1=__ 2=__
 
   # store $curcontext for further usage
@@ -106,6 +107,12 @@ builtin unalias -m '[^+]*'
     __tmp_value+=$'\0split\0'$_ftb_splits[(ie)$_ftb_split]
   fi
 
+  # Give each insertion context an ID before adding group and lookup data.
+  # Only nested matches are quoted on replay. -A already quoted the rest.
+  local _ftb_insert=$__tmp_value$'\0'${(pj:\1:)_opts}$'\0'$isfile
+  [[ $_ftb_capture == -O ]] && _ftb_insert+=$'\0'$_quote
+  (( $+_ftb_inserts[$_ftb_insert] )) || _ftb_inserts[$_ftb_insert]=$(( $#_ftb_inserts + 1 ))
+
   if [[ -n $expl ]]; then
     # store group index
     __tmp_value+=$'\0group\0'$_ftb_groups[(ie)$expl]
@@ -115,8 +122,9 @@ builtin unalias -m '[^+]*'
     # to -p. IPREFIX is for insertion and may include an option like "if=".
     __tmp_value+=$'\0realdir\0'${fpre[2]-${(Q)hpre[-p]}}
   fi
-  _opts+=("${(@kv)apre}" "${(@kv)hpre}" "${fpre[@]}" $isfile)
+  _opts+=("${_quote[@]}" "${_match_opts[@]}" "${(@kv)apre}" "${(@kv)hpre}" "${fpre[@]}" $isfile)
   __tmp_value+=$'\0args\0'${(pj:\1:)_opts}
+  __tmp_value+=$'\0insert\0'$_ftb_inserts[$_ftb_insert]
 
   if (( $+builtins[fzf-tab-compcap-generate] )); then
     fzf-tab-compcap-generate __hits __dscr __tmp_value
@@ -153,6 +161,7 @@ builtin unalias -m '[^+]*'
 
 -ftb-complete() {
   local -Ua _ftb_groups
+  local -A _ftb_inserts
   local choice choices _ftb_curcontext continuous_trigger print_query accept_line bs=$'\2' nul=$'\0'
   local ret=0
 
@@ -177,8 +186,8 @@ builtin unalias -m '[^+]*'
   # _approximate sets compstate[list] to "force" when showing corrections.
   # If we don't check for this, fzf-tab sees an "unambiguous" prefix and exits early,
   # which falls back to the standard Zsh menu.
-  # The last condition mirrors the "same word" collapse in -ftb-generate-complist:
-  # when every match inserts the same word, there is only one candidate.
+  # For identical words let -ftb-generate-complist decide whether the
+  # insertion affixes differ. Expanding the word first can lose that choice.
   if (( ! _ftb_continue_last && $#_ftb_compcap > 1 )) \
     && [[ $compstate[insert] == *"unambiguous" ]] \
     && [[ -n $compstate[unambiguous] ]] \
@@ -198,7 +207,7 @@ builtin unalias -m '[^+]*'
   case $#_ftb_complist in
     0) return 1;;
     1)
-      choices=("EXPECT_KEY" "${_ftb_compcap[1]%$bs*}")
+      choices=("EXPECT_KEY" "$_ftb_complist[1]")
       if (( _ftb_continue_last )); then
         choices[1]=$continuous_trigger
       fi
@@ -211,7 +220,7 @@ builtin unalias -m '[^+]*'
 
       choices=("${(@f)"$(builtin print -rl -- $_ftb_headers $_ftb_complist | -ftb-fzf)"}")
       ret=$?
-      # choices=(query_string expect_key returned_word)
+      # choices=(query_string expect_key selected_rows...)
 
       # Handle the "print-query" action (e.g., Alt-Enter)
       # or what the user manually typed in the fzf search bar, for which there is no match
@@ -228,7 +237,7 @@ builtin unalias -m '[^+]*'
         local -A v=("${(@0)${_ftb_compcap[1]#*$bs}}")
         if [[ -n $v[split] && -n $choices[1] ]]; then
           # Replay the query without competing with the original inner matches.
-          _ftb_choices=("${_ftb_compcap[1]%$bs*}")
+          _ftb_choices=(1)
           _ftb_print_query=$choices[1]
           compstate[list]=
           compstate[insert]=
@@ -251,8 +260,6 @@ builtin unalias -m '[^+]*'
       fi
       choices[1]=()
 
-      choices=("${(@)${(@)choices%$nul*}#*$nul}")
-
       unset CTXT
       ;;
   esac
@@ -267,7 +274,14 @@ builtin unalias -m '[^+]*'
   fi
   choices[1]=()
 
-  _ftb_choices=("${(@)choices}")
+  # fzf returns the original rows. Strip the padding from the hidden index
+  # before replaying it under the user's arithmetic options.
+  _ftb_choices=()
+  for choice in "${choices[@]}"; do
+    [[ $choice == *${nul}[0-9]## ]] || continue
+    choice=${choice##*${nul}0#}
+    (( choice >= 1 && choice <= $#_ftb_compcap )) && _ftb_choices+=($choice)
+  done
 
   compstate[list]=
   compstate[insert]=
@@ -276,20 +290,11 @@ builtin unalias -m '[^+]*'
 }
 
 _fzf-tab-apply() {
-  local choice bs=$'\2' split joined outer_suffix
-  local -a sep matches
-  for choice in "$_ftb_choices[@]"; do
-    local match=${_ftb_compcap[(r)${(b)choice}$bs*]}
-    if [[ -z $match ]]; then
-      local qchoice=${(q)choice}
-      match=${_ftb_compcap[(r)${(b)qchoice}$bs*]}
-    fi
-    [[ -n $match ]] && matches+=("${match#*$bs}")
-  done
-
+  local bs=$'\2' split joined outer_suffix
+  local -a sep
   local -i i
-  for (( i = 1; i <= $#matches; i++ )); do
-    local -A v=("${(@0)matches[i]}")
+  for (( i = 1; i <= $#_ftb_choices; i++ )); do
+    local -A v=("${(@0)${_ftb_compcap[$_ftb_choices[i]]#*$bs}}")
     local -a args=("${(@ps:\1:)v[args]}")
     [[ -z $args[1] ]] && args=()  # don't pass an empty string
     if (( i == 1 )) && [[ -n $v[split] ]]; then
@@ -300,7 +305,7 @@ _fzf-tab-apply() {
       repeat $(( $#context[1] - 1 )) compset -q || return 1
       joined=${context[2]#"$QIPREFIX"}
       outer_suffix=${context[3]%"$QISUFFIX"}
-      if (( $#matches > 1 )); then
+      if (( $#_ftb_choices > 1 )); then
         PREFIX= SUFFIX=
         builtin compadd -A sep -Q -- "${compstate[quote]#\$} $compstate[quote]"
       fi
@@ -321,7 +326,7 @@ _fzf-tab-apply() {
       PREFIX=$v[PREFIX] SUFFIX=$v[SUFFIX]
       # 'all' repeats the surrounding command. Pass earlier words as a prefix
       # of the last match, closing and reopening any inner quotes between them.
-      if (( i < $#matches )); then
+      if (( i < $#_ftb_choices )); then
         local -a parts word
         builtin compadd -A word "${args[@]}" -- "$v[word]"
         # Only the path affixes (-p/-s) are quoted like the word itself.
@@ -616,24 +621,24 @@ typeset -ga _ftb_group_colors=(
           "See https://github.com/Aloxaf/fzf-tab/pull/132 for more information%f%b"
   fi
 
+  local module_version=0.2.3
   if [[ -n $FZF_TAB_HOME/modules/Src/aloxaf/fzftab.(so|bundle)(#qN) ]]; then
     module_path+=("$FZF_TAB_HOME/modules/Src")
     zmodload aloxaf/fzftab # if this fails, we fall back to ls-colors.zsh below
 
-    if [[ $FZF_TAB_MODULE_VERSION != "0.2.2" ]]; then
-      zmodload -u aloxaf/fzftab
+    if [[ $FZF_TAB_MODULE_VERSION != $module_version ]]; then
+      zmodload -ui aloxaf/fzftab
       local rebuild
-      print -Pn "%F{yellow}fzftab module needs to be rebuild, rebuild now?[Y/n]:%f"
-      read -q rebuild
-      if [[ $rebuild == y ]]; then
-        build-fzf-tab-module
+      print -Pn "%F{yellow}fzftab module needs to be rebuilt, rebuild now?[y/N]:%f"
+      if read -q rebuild && build-fzf-tab-module; then
         zmodload aloxaf/fzftab
+        [[ $FZF_TAB_MODULE_VERSION == $module_version ]] || zmodload -ui aloxaf/fzftab
       fi
     fi
   fi
 
   # Only needed when the module is not available (or failed to load).
-  [[ $FZF_TAB_MODULE_VERSION = "0.2.2" ]] || source "$FZF_TAB_HOME"/lib/zsh-ls-colors/ls-colors.zsh fzf-tab-lscolors
+  [[ $FZF_TAB_MODULE_VERSION == $module_version ]] || source "$FZF_TAB_HOME"/lib/zsh-ls-colors/ls-colors.zsh fzf-tab-lscolors
 }
 
 enable-fzf-tab

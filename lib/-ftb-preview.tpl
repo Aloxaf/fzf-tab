@@ -2,7 +2,8 @@
 # file would still run the user's preview or binding without its context.
 [[ -r ${1-} ]] || exit 0
 local -a _ftb_line=("${(@0)"$(<"$1")"}")
-(( $#_ftb_line == 3 )) || exit 0
+(( $#_ftb_line == 4 )) || exit 0
+[[ $_ftb_line[4] == *[1-9]* && $_ftb_line[4] != *[^0-9]* ]] || exit 0
 export desc="$_ftb_line[2]"
 
 zmodload zsh/mapfile
@@ -12,8 +13,8 @@ local -a _ftb_compcap=("${(@f)mapfile[$_ftb_compcap_file]-}")
 local -a _ftb_groups=("${(@f)mapfile[$_ftb_groups_file]-}")
 local bs=$'\2'
 
-# A missing match splits into a single empty field, not a key/value pair.
-local _ftb_match="${_ftb_compcap[(r)${(b)desc}$bs*]-}"
+local _ftb_match="${_ftb_compcap[10#$_ftb_line[4]]-}"
+[[ $_ftb_match == "$desc$bs"* ]] || exit 0
 local -a _ftb_fields=("${(@0)${_ftb_match#*$bs}}")
 (( $#_ftb_fields % 2 == 0 )) || exit 0
 local -A ctxt=("${_ftb_fields[@]}")

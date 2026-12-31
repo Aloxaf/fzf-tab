@@ -35,7 +35,11 @@ builtin unalias -m '[^+]*'
   if (( $#dscrs == 1 )); then
     __dscr=( "${(@P)${(v)dscrs}}" )
   fi
-  builtin compadd -A __hits -D __dscr "$@"
+  # Nested matches need the original word for compadd -f's directory check.
+  # -A would quote it for every outer level before we replay it.
+  local _ftb_capture=-A
+  (( ${#compstate[all_quotes]} > 1 )) && _ftb_capture=-O
+  builtin compadd $_ftb_capture __hits -D __dscr "$@"
   local ret=$?
   if (( $#__hits == 0 )); then
     if is-at-least 5.9 && (( $#_mesg != 0 )); then
@@ -51,14 +55,57 @@ builtin unalias -m '[^+]*'
   [[ -n $expl ]] && _ftb_groups+=$expl
 
   # store these values in _ftb_compcap
-  local -a keys=(apre hpre PREFIX SUFFIX IPREFIX ISUFFIX)
+  local -a _ftb_compcap_keys=(apre hpre PREFIX SUFFIX IPREFIX ISUFFIX)
   local key expanded __tmp_value=$'<\0>' # placeholder
-  for key in $keys; do
+  
+  # Shadow PREFIX locally so we can modify it for fzf-tab capture
+  # without permanently affecting the shell state for the final compadd.
+  local PREFIX="$PREFIX"
+  local PREFIX_ORIG="$PREFIX"
+
+  # Sanitize PREFIX locally before capture.
+  # We restrict this to approximate/correct contexts to avoid false positives.
+  # _approximate injects internal glob flags like (#a1) into PREFIX.
+  # Check "14.8.5 Approximate Matching" in Zsh docs (https://zsh.sourceforge.io/Doc/Release/Expansion.html).
+  if [[ $_ftb_curcontext == (*approximate*|*correct*) ]]; then
+    # 1. Strip (#a1) from start
+    PREFIX=${PREFIX/#\(\#a[0-9]##\)/}
+    # 2. Strip (#a1) after leading tilde (e.g. ~(#a1)/foo -> ~/foo)
+    PREFIX=${PREFIX/#\~\(\#a[0-9]##\)/~}
+
+    # If the prefix changed, we know this was a fuzzy match for which we stripped the glob.
+    if [[ $PREFIX_ORIG != $PREFIX ]]; then
+      # The sanitized prefix (e.g. "docn") won't strictly match the result (e.g. "docker"). 
+      # We must force -U (Unmatched) into fzf-tab's capture options so that *later*,
+      # when fzf-tab tries to insert the result, it uses -U to bypass checks.
+      # This aligns with standard Zsh behavior for complex completers (and how _approximate
+      # itself handles the 'original' group) to bypass strict prefix validation.
+      if [[ ${_opts[(I)-U]} -eq 0 ]]; then
+        _opts+=(-U)
+      fi
+    fi
+  fi
+
+  for key in $_ftb_compcap_keys; do
+    # (P)key fetches the value of the variable named by $key.
+    # Since we declared 'local PREFIX' above, this fetches the sanitized version of PREFIX.
     expanded=${(P)key}
     if [[ -n $expanded ]]; then
       __tmp_value+=$'\0'$key$'\0'$expanded
     fi
   done
+
+  # Restore original fuzzy prefix so the `builtin compadd` below succeeds.
+  # (Standard compadd needs the fuzzy glob to validate the candidates).
+  PREFIX="$PREFIX_ORIG"
+
+  # Keep the surrounding command once, outside the serialized candidates.
+  if [[ $_ftb_capture == -O ]]; then
+    local _ftb_split=$compstate[all_quotes]$'\0'$QIPREFIX$'\0'$QISUFFIX
+    _ftb_splits+=$_ftb_split
+    __tmp_value+=$'\0split\0'$_ftb_splits[(ie)$_ftb_split]
+  fi
+
   if [[ -n $expl ]]; then
     # store group index
     __tmp_value+=$'\0group\0'$_ftb_groups[(ie)$expl]
@@ -102,7 +149,13 @@ builtin unalias -m '[^+]*'
 
   # must run with user options; don't move `emulate -L zsh` above this line
   (( $+builtins[fzf-tab-compcap-generate] )) && fzf-tab-compcap-generate -i
-  COLUMNS=500 _ftb__main_complete "$@" || ret=$?
+  # Work around zsh's non-reentrant static pattern buffer.  SIGCHLD can refresh
+  # ZLE while a completer is matching a parameter pattern; prompt expansion
+  # during that refresh can overwrite the active pattern.
+  () {
+    setopt localoptions no_monitor no_notify
+    COLUMNS=500 _ftb__main_complete "$@"
+  } "$@" || ret=$?
   (( $+builtins[fzf-tab-compcap-generate] )) && fzf-tab-compcap-generate -o
 
   emulate -L zsh -o extended_glob
@@ -111,7 +164,7 @@ builtin unalias -m '[^+]*'
   -ftb-generate-complist # sets `_ftb_complist`
 
   -ftb-zstyle -s continuous-trigger continuous_trigger || {
-    [[ $OSTYPE == msys ]] && continuous_trigger=// || continuous_trigger=/
+    [[ $OSTYPE == cygwin ]] && continuous_trigger=// || continuous_trigger=/
   }
 
   case $#_ftb_complist in
@@ -123,10 +176,15 @@ builtin unalias -m '[^+]*'
       fi
       ;;
     *)
+      # Check for 'force' in compstate[list]:
+      # _approximate sets compstate[list] to "force" when showing corrections.
+      # If we don't check for this, fzf-tab sees an "unambiguous" prefix and exits early,
+      # which falls back to the standard Zsh menu.
       if (( ! _ftb_continue_last )) \
         && [[ $compstate[insert] == *"unambiguous" ]] \
         && [[ -n $compstate[unambiguous] ]] \
-        && [[ "$compstate[unambiguous]" != "$compstate[quote]$IPREFIX$PREFIX$compstate[quote]" ]]; then
+        && [[ "$compstate[unambiguous]" != "$QIPREFIX$IPREFIX$PREFIX$SUFFIX$ISUFFIX$QISUFFIX" ]] \
+        && [[ $compstate[list] != *"force"* ]]; then
         compstate[list]=
         compstate[insert]=unambiguous
         _ftb_finish=1
@@ -142,9 +200,27 @@ builtin unalias -m '[^+]*'
       ret=$?
       # choices=(query_string expect_key returned_word)
 
-      # insert query string directly
+      # Handle the "print-query" action (e.g., Alt-Enter)
+      # or what the user manually typed in the fzf search bar, for which there is no match
+      # among the available options
+      #
+      # The next block allows the user to insert the raw text typed into the fzf prompt
+      # instead of selecting a generated match from the list.
+      #
+      # Logic:
+      # 1. Restore the original completion context (PREFIX, IPREFIX, etc.) from _ftb_compcap
+      #    so Zsh knows exactly which part of the command line to replace.
+      # 2. Use `builtin compadd` to insert the raw query string ($choices[1]) as the match.
       if [[ $choices[2] == $print_query ]] || [[ -n $choices[1] && $#choices == 1 ]] ; then
-        local -A v=("${(@0)${_ftb_compcap[1]}}")
+        local -A v=("${(@0)${_ftb_compcap[1]#*$bs}}")
+        if [[ -n $v[split] && -n $choices[1] ]]; then
+          # Replay the query without competing with the original inner matches.
+          _ftb_choices=("${_ftb_compcap[1]%$bs*}")
+          _ftb_print_query=$choices[1]
+          compstate[list]=
+          compstate[insert]=
+          return $ret
+        fi
         local -a args=("${(@ps:\1:)v[args]}")
         [[ -z $args[1] ]] && args=()  # don't pass an empty string
         IPREFIX=$v[IPREFIX] PREFIX=$v[PREFIX] SUFFIX=$v[SUFFIX] ISUFFIX=$v[ISUFFIX]
@@ -187,11 +263,73 @@ builtin unalias -m '[^+]*'
 }
 
 _fzf-tab-apply() {
-  local choice bs=$'\2'
+  local choice bs=$'\2' split joined outer_suffix
+  local -a sep matches
   for choice in "$_ftb_choices[@]"; do
-    local -A v=("${(@0)${_ftb_compcap[(r)${(b)choice}$bs*]#*$bs}}")
+    local match=${_ftb_compcap[(r)${(b)choice}$bs*]}
+    if [[ -z $match ]]; then
+      local qchoice=${(q)choice}
+      match=${_ftb_compcap[(r)${(b)qchoice}$bs*]}
+    fi
+    [[ -n $match ]] && matches+=("${match#*$bs}")
+  done
+
+  local -i i
+  for (( i = 1; i <= $#matches; i++ )); do
+    local -A v=("${(@0)matches[i]}")
     local -a args=("${(@ps:\1:)v[args]}")
     [[ -z $args[1] ]] && args=()  # don't pass an empty string
+    if (( i == 1 )) && [[ -n $v[split] ]]; then
+      split=$v[split]
+      local -a context=("${(@0)_ftb_splits[$split]}")
+      # Each compset -q adds one level to all_quotes. Replay on the original
+      # word, keeping any text stripped before the split (e.g. alias name=).
+      repeat $(( $#context[1] - 1 )) compset -q || return 1
+      joined=${context[2]#"$QIPREFIX"}
+      outer_suffix=${context[3]%"$QISUFFIX"}
+      if (( $#matches > 1 )); then
+        PREFIX= SUFFIX=
+        builtin compadd -A sep -Q -- "${compstate[quote]#\$} $compstate[quote]"
+      fi
+    elif [[ $split != $v[split] ]]; then
+      # Matches from different splits don't replace the same word.
+      compstate[insert]=
+      return 1
+    fi
+    if [[ -n $split ]]; then
+      local -A affix
+      set -- "${args[@]}"
+      zparseopts -A affix -E i: I: s: S: U Q p: P: r: R: W: F: M+:
+      local pre=$affix[-i] suf=$affix[-I]
+      if (( ! $+affix[-U] )); then
+        pre=$v[IPREFIX]$pre
+        suf+=$v[ISUFFIX]
+      fi
+      PREFIX=$v[PREFIX] SUFFIX=$v[SUFFIX]
+      # 'all' repeats the surrounding command. Pass earlier words as a prefix
+      # of the last match, closing and reopening any inner quotes between them.
+      if (( i < $#matches )); then
+        local -a parts word
+        builtin compadd -A word "${args[@]}" -- "$v[word]"
+        # Only the path affixes (-p/-s) are quoted like the word itself.
+        PREFIX= SUFFIX=
+        builtin compadd -A parts ${affix[-Q]+-Q} -- "$v[hpre]" "$affix[-s]"
+        local tail=$affix[-S]
+        if (( $+v[realdir] && ! $+affix[-S] )) && [[ -d ${affix[-W]:-$v[realdir]}${(Q)v[word]} ]]; then
+          tail=/
+        fi
+        joined+="$pre$v[apre]$parts[1]$word$parts[2]$tail$suf$sep"
+        continue
+      fi
+      if [[ -n $_ftb_print_query ]]; then
+        PREFIX= SUFFIX=
+        v[word]=$_ftb_print_query
+      fi
+      builtin compadd -i "$joined$pre" -I "$suf$outer_suffix" "${args[@]}" -- "$v[word]"
+      compstate[list]=
+      compstate[insert]=1
+      return
+    fi
     IPREFIX=${v[IPREFIX]-} PREFIX=${v[PREFIX]-} SUFFIX=${v[SUFFIX]-} ISUFFIX=${v[ISUFFIX]-}
     builtin compadd "${args[@]:--Q}" -Q -- "$v[word]"
   done
@@ -237,12 +375,15 @@ fzf-tab-complete() {
   # NOTE: MacOS Terminal doesn't support civis & cnorm
   echoti civis >/dev/tty 2>/dev/null
   while (( _ftb_continue )); do
-    local _ftb_choices=() _ftb_compcap=() _ftb_finish=0
+    local -Ua _ftb_splits=()
+    local _ftb_choices=() _ftb_compcap=() _ftb_finish=0 _ftb_print_query=
     _ftb_continue=0
     local IN_FZF_TAB=1
     {
       zle .fzf-tab-orig-$_ftb_orig_widget || ret=$?
-      if (( ! ret && ! _ftb_finish )); then
+      # A wrapper's exit status doesn't tell us whether there are choices.
+      # An empty apply would clear Zsh's messages and native completion list.
+      if (( ! _ftb_finish && $#_ftb_choices )); then
         zle _fzf-tab-apply || ret=$?
       fi
     } always {
@@ -288,7 +429,7 @@ disable-fzf-tab() {
   unfunction compadd 2>/dev/null
 
   functions[_main_complete]=$functions[_ftb__main_complete]
-  functions[_approximate]=$functions[_ftb__approximate]
+  functions[_approximate]=$functions[_ftb_approximate_orig]
 
   # Don't remove .fzf-tab-orig-$_ftb_orig_widget as we won't be able to reliably
   # create it if enable-fzf-tab is called again.
@@ -342,16 +483,60 @@ enable-fzf-tab() {
   functions[_ftb__main_complete]=$functions[_main_complete]
   function _main_complete() { -ftb-complete "$@" }
 
-  # TODO: This is not a full support, see #47
-  # _approximate will also hook compadd
-  # let it call -ftb-compadd instead of builtin compadd so that fzf-tab can capture result
-  # make sure _approximate has been loaded.
-  functions[_ftb__approximate]=$functions[_approximate]
+  # -----------------------------------------------------------------------
+  # DYNAMIC PATCH FOR _approximate
+  # -----------------------------------------------------------------------
+  
+  # 1. Save original for disable-fzf-tab
+  functions[_ftb_approximate_orig]=$functions[_approximate]
+
+  # 2. Force load _approximate so we can see its source
+  autoload +X -Uz _approximate
+
+  # 3. Create the patched function
+  #    We read the source code of _approximate and replace 'builtin compadd'
+  #    with '-ftb-compadd'. The [[:space:]]## handles potential tabs/spaces.
+  functions[_ftb_approximate_patched]="${functions[_approximate]//builtin[[:space:]]##compadd/-ftb-compadd}"
+
+  # 4. Define the wrapper
   function _approximate() {
-    # if not called by fzf-tab, don't do anything with compadd
-    (( ! IN_FZF_TAB )) || unfunction compadd
-    _ftb__approximate
-    (( ! IN_FZF_TAB )) || functions[compadd]=$functions[-ftb-compadd]
+    # Temporarily remove fzf-tab's global compadd hook so that _approximate
+    # can function correctly. Here is why this is needed:
+    #
+    # _approximate contains a safeguard: `if (( ! $+functions[compadd] ))`.
+    # In normal zsh usage, compadd is a builtin with no user-defined function
+    # shadowing it, so this check is always true and _approximate proceeds to
+    # define its own local compadd wrapper — one that injects the fuzzy glob
+    # flag (#a1) into PREFIX before calling builtin compadd. This is the core
+    # mechanism that makes approximate matching work.
+    #
+    # The safeguard is meant to skip this step if the user has already defined
+    # a compadd function. fzf-tab is precisely such a case: it redefines compadd
+    # globally as -ftb-compadd. This causes the check to be false, preventing
+    # _approximate from defining its local wrapper and breaking approximate
+    # matching entirely.
+    #
+    # The cleanest solution is to temporarily unfunction compadd before calling
+    # _approximate, making the safeguard evaluate to true again. The hook is
+    # then restored in the always block below. Note that _approximate itself
+    # uses the same mechanics internally: it tracks whether it defined the local
+    # compadd wrapper and removes it in its own always block when done.
+    unfunction compadd
+
+    {
+      if (( IN_FZF_TAB )); then
+        # fzf-tab is active: call the patched version where
+        # builtin compadd → -ftb-compadd, so fzf-tab can capture corrections.
+        _ftb_approximate_patched "$@"
+      else
+        # Normal completion (fzf-tab not triggered): use the original
+        # _approximate so that curcontext and zstyle rules are fully preserved.
+        _ftb_approximate_orig "$@"
+      fi
+    } always {
+      # Restore fzf-tab's global hook.
+      functions[compadd]=$functions[-ftb-compadd]
+    }
   }
 }
 
@@ -386,8 +571,6 @@ zmodload -F zsh/stat b:zstat
 0="${${(M)0:#/*}:-$PWD/$0}"
 FZF_TAB_HOME="${0:A:h}"
 
-source "$FZF_TAB_HOME"/lib/zsh-ls-colors/ls-colors.zsh fzf-tab-lscolors
-
 typeset -ga _ftb_group_colors=(
   $'\x1b[94m' $'\x1b[32m' $'\x1b[33m' $'\x1b[35m' $'\x1b[31m' $'\x1b[38;5;27m' $'\x1b[36m'
   $'\x1b[38;5;100m' $'\x1b[38;5;98m' $'\x1b[91m' $'\x1b[38;5;80m' $'\x1b[92m'
@@ -398,11 +581,18 @@ typeset -ga _ftb_group_colors=(
 () {
   emulate -L zsh -o extended_glob
 
+  # Ensure we don't keep a stale value around.
+  # If the module is loaded, the variable is valid; unsetting would lose it
+  # since zmodload won't reload an already-loaded module.
+  if ! zmodload -e aloxaf/fzftab; then
+    unset FZF_TAB_MODULE_VERSION 2>/dev/null
+  fi
+
   if (( ! $fpath[(I)$FZF_TAB_HOME/lib] )); then
     fpath+=($FZF_TAB_HOME/lib)
   fi
 
-  autoload -Uz is-at-least -- $FZF_TAB_HOME/lib/-#ftb*(:t)
+  autoload -Uz -- is-at-least $FZF_TAB_HOME/lib/-#ftb*(:t)
 
   if (( $+FZF_TAB_COMMAND || $+FZF_TAB_OPTS || $+FZF_TAB_QUERY || $+FZF_TAB_SINGLE_GROUP || $+fzf_tab_preview_init )) \
        || zstyle -m ":fzf-tab:*" command '*' \
@@ -413,7 +603,7 @@ typeset -ga _ftb_group_colors=(
 
   if [[ -n $FZF_TAB_HOME/modules/Src/aloxaf/fzftab.(so|bundle)(#qN) ]]; then
     module_path+=("$FZF_TAB_HOME/modules/Src")
-    zmodload aloxaf/fzftab
+    zmodload aloxaf/fzftab # if this fails, we fall back to ls-colors.zsh below
 
     if [[ $FZF_TAB_MODULE_VERSION != "0.2.2" ]]; then
       zmodload -u aloxaf/fzftab
@@ -426,6 +616,9 @@ typeset -ga _ftb_group_colors=(
       fi
     fi
   fi
+
+  # Only needed when the module is not available (or failed to load).
+  [[ $FZF_TAB_MODULE_VERSION = "0.2.2" ]] || source "$FZF_TAB_HOME"/lib/zsh-ls-colors/ls-colors.zsh fzf-tab-lscolors
 }
 
 enable-fzf-tab

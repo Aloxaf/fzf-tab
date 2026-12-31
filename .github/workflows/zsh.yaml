@@ -8,9 +8,17 @@ on:
     branches:
       - master
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -23,21 +31,14 @@ jobs:
           - 5.7.1
           - 5.8
           - 5.9
+          - 5.9.3
     container:
       image: zshusers/zsh:${{ matrix.zsh_version }}
     steps:
       - name: checkout
-        uses: actions/checkout@v1
+        uses: actions/checkout@v7
         with:
           fetch-depth: 1
-
-      # https://github.com/actions/runner-images/issues/12627
-      - name: update sources
-        run: |
-          rm /etc/apt/sources.list
-          echo 'deb http://archive.debian.org/debian buster main contrib non-free'  >> /etc/apt/sources.list
-          echo 'deb http://archive.debian.org/debian buster-updates main contrib non-free'  >> /etc/apt/sources.list
-          echo 'deb http://archive.debian.org/debian-security buster/updates main contrib non-free'  >> /etc/apt/sources.list
 
       - name: install dependencies
         run: apt update && apt-get install -y git curl build-essential autoconf libncurses-dev
@@ -47,6 +48,9 @@ jobs:
 
       - name: build binary module
         run: zsh -fc 'source ./fzf-tab.zsh && build-fzf-tab-module'
+
+      - name: verify binary module is loaded
+        run: zsh -fc 'source ./fzf-tab.zsh && zmodload -e aloxaf/fzftab'
 
       - name: test binary module
         run: cd test && zsh -f runtests.zsh fzftab.ztst

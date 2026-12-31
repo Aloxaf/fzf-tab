@@ -255,6 +255,49 @@
 >C1:{package }
 >C1:{openpgp-keys-gentoo-release}
 >C1:{-MERGING-pnpm-bin}
+
+  # Run both commands on the first candidate, as fzf would for {f}.
+  comptesteval '
+  _ftb_old_tmpprefix=${TMPPREFIX-}
+  TMPPREFIX="$PWD/temp prefix"
+  zstyle -d ":fzf-tab:*" debug-command
+  zstyle ":fzf-tab:*" single-group color
+  zstyle ":fzf-tab:*" fzf-command fake-fzf
+  report="print -r -- \$desc \$word \$realpath \$group \$words[2]"
+  zstyle ":fzf-tab:*" fzf-preview "$report > preview"
+  zstyle ":fzf-tab:*" fzf-bindings "ctrl-x:execute-silent:{_FTB_INIT_}$report > binding"
+  fake-fzf() {
+    local arg cmd selection="selected file"
+    head -n 1 > "$selection"
+    for arg; do
+      case $arg in
+        --preview=*) cmd=${arg#--preview=} ;;
+        --bind=*ctrl-x:execute-silent:*) cmd=${arg#*ctrl-x:execute-silent:} ;;
+        *) continue ;;
+      esac
+      zsh -f -c "${cmd//\{f\}/${(q)selection}}"
+    done
+  }'
+  comptest $': {f} ./file\t'
+  cat preview binding
+  comptesteval '
+  if [[ -n $_ftb_old_tmpprefix ]]; then
+    TMPPREFIX=$_ftb_old_tmpprefix
+  else
+    unset TMPPREFIX
+  fi
+  unset _ftb_old_tmpprefix report
+  unfunction fake-fzf
+  zstyle -d ":fzf-tab:*" fzf-command
+  zstyle -d ":fzf-tab:*" fzf-preview
+  zstyle -d ":fzf-tab:*" fzf-bindings
+  zstyle ":fzf-tab:*" single-group color header
+  rm -rf preview binding "selected file" "temp prefix"-fzf-tab-*'
+  comptesteval "zstyle ':fzf-tab:*' debug-command $ZTST_srcdir/select -n 1 -h '\$#_ftb_headers' -q '\"\$_ftb_query\"'"
+0:preview and {_FTB_INIT_} expose the selected file and preserve literal placeholders
+>line: {: {f} ./file}{}
+>file1 file1 ./file1 <DESCRIPTION>file</DESCRIPTION> {f}
+>file1 file1 ./file1 <DESCRIPTION>file</DESCRIPTION> {f}
 %clean
 
   zmodload -ui zsh/zpty

@@ -74,7 +74,8 @@ if (( cursor_y * 2 > window_height )); then
   popup_height=$(( min(max(comp_lines + 4, popup_min_size[2]), cursor_y - window_top) + adjust_height ))
   popup_y=$cursor_y
   if zstyle -T ":fzf-tab:$_ftb_curcontext" popup-smart-tab; then
-    fzf_opts+=(--bind=${(j:,:)smart_tab_bindings})
+    local bindings=${(j:,:)smart_tab_bindings}
+    [[ -n $bindings ]] && fzf_opts+=(--bind=$bindings)
   fi
   fzf_opts+=(--layout=default)
 else

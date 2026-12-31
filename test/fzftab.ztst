@@ -520,13 +520,78 @@
   zstyle -d ":fzf-tab:*" fzf-preview
   zstyle -d ":fzf-tab:*" fzf-bindings
   zstyle ":fzf-tab:*" single-group color header
-  rm -rf preview binding preview-errors "selected file" dir1/preview dir1/preview-errors dir1/"selected file" "temp prefix"-fzf-tab-*'
+  rm -rf preview binding preview-errors "selected file" dir1/preview dir1/binding dir1/preview-errors dir1/"selected file" "temp prefix"-fzf-tab-*'
   comptesteval "zstyle ':fzf-tab:*' debug-command $ZTST_srcdir/select -n 1 -h '\$#_ftb_headers' -q '\"\$_ftb_query\"'"
 0:preview uses -p only when -W is omitted
 >line: {tst file=}{}
 >dir1/file1
 >line: {tst file=}{}
 >file1
+
+  # With no path conversion, fzf must receive and return the same slash (#573).
+  comptesteval '
+  _ftb_old_ostype=$OSTYPE
+  OSTYPE=cygwin
+  touch dir1/file2
+  zstyle -d ":fzf-tab:*" debug-command
+  zstyle ":fzf-tab:*" single-group color
+  zstyle ":fzf-tab:*" fzf-command fake-fzf
+  fake-fzf() {
+    [[ ${@[(r)--expect=*]} == --expect=/,* ]] || return 1
+    local first key
+    IFS= read -r first
+    [[ $first == *dir1* ]] && key=/
+    print -rl -- "" "$key" "$first"
+  }'
+  comptest $': d\t'
+  comptesteval '
+  OSTYPE=$_ftb_old_ostype
+  unset _ftb_old_ostype
+  rm dir1/file2
+  unfunction fake-fzf
+  zstyle -d ":fzf-tab:*" fzf-command
+  zstyle ":fzf-tab:*" single-group color header'
+  comptesteval "zstyle ':fzf-tab:*' debug-command $ZTST_srcdir/select -n 1 -h '\$#_ftb_headers' -q '\"\$_ftb_query\"'"
+0:slash continues completion inside the selected directory on Cygwin
+>line: {: dir1/file1 }{}
+
+  # Probe the environment of an external fzf, both in the fallback and in
+  # a popup started by a tmux server with a separate environment (#573).
+  (
+    emulate -L zsh -o extended_glob
+    source "$ZTST_srcdir/../fzf-tab.zsh"
+    cd "$ZTST_tmp" || exit 1
+    TMPPREFIX=$PWD/tmp
+    IN_FZF_TAB=1
+    words=()
+    zstyle ":fzf-tab:*" fzf-command ftb-tmux-popup
+    print -rl -- "#!$commands[zsh] -f" '
+      prefixes=(${(s:;:)${MSYS2_ARG_CONV_EXCL-unset}})
+      print -r -- "${(@o)prefixes}" "no-pathconv=${MSYS_NO_PATHCONV-unset}"' > fzf
+    print -rl -- "#!$commands[zsh] -f" '
+      case $1 in
+        display-message) print 0 0 0 0 24 80 0 bottom ;;
+        popup) env -i PATH="$PATH" sh -c "$argv[-1]" ;;
+      esac' > tmux
+    chmod +x fzf tmux
+    path=($PWD $path)
+    unset TMUX_PANE MSYS2_ARG_CONV_EXCL MSYS_NO_PATHCONV
+    check-fzf-env() {
+      local expected="$1 no-pathconv=$2" actual
+      actual=$(-ftb-fzf <<< candidate)
+      [[ $actual == "$expected" ]] || print -r -- "$OSTYPE: expected <$expected>, got <$actual>"
+    }
+    flags="--bind= --expect= --preview= --query="
+    OSTYPE=linux-gnu check-fzf-env unset unset
+    for OSTYPE in msys cygwin; do
+      check-fzf-env "$flags" unset
+      MSYS2_ARG_CONV_EXCL="*" check-fzf-env "*" unset
+      TMUX_PANE=1 MSYS2_ARG_CONV_EXCL=--user= check-fzf-env "$flags --user=" unset
+      TMUX_PANE=1 MSYS_NO_PATHCONV= check-fzf-env "$flags" ""
+      TMUX_PANE=1 MSYS_NO_PATHCONV=1 check-fzf-env "$flags" 1
+    done
+  )
+0:MSYS fzf arguments stay literal and the popup preserves path conversion settings
 %clean
 
   zmodload -ui zsh/zpty

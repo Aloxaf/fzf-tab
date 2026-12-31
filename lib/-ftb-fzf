@@ -76,6 +76,14 @@ if [[ "$use_fzf_default_opts" == "yes" ]]; then
   fzf_default_opts=$FZF_DEFAULT_OPTS
 fi
 
+# MSYS can rewrite --expect=/ as a Windows path. Keep fzf's strings literal
+# without disabling path conversion for tools run by previews and bindings.
+if [[ $OSTYPE == (msys|cygwin) ]]; then
+  local -x MSYS2_ARG_CONV_EXCL=$MSYS2_ARG_CONV_EXCL
+  [[ $MSYS2_ARG_CONV_EXCL == '*' ]] ||
+    MSYS2_ARG_CONV_EXCL+="${MSYS2_ARG_CONV_EXCL:+;}--expect=;--query=;--bind=;--preview="
+fi
+
 FZF_DEFAULT_OPTS=$fzf_default_opts SHELL=$ZSH_NAME ${(z)fzf_command} \
   --ansi \
   --bind=$binds \

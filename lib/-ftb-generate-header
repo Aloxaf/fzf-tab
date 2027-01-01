@@ -15,7 +15,7 @@ fi
 
 # calculate the max column width
 for i in $_ftb_groups; do
-  (( $#i > mlen )) && mlen=$#i
+  (( ${(m)#i} > mlen )) && mlen=${(m)#i}
 done
 mlen+=1
 
@@ -24,7 +24,7 @@ mlen+=1
 for (( i=1; i<=$#_ftb_groups; i++ )); do
   [[ $_ftb_groups[i] == "__hide__"* ]] && continue
 
-  if (( len + $#_ftb_groups[i] > COLUMNS - 5 )); then
+  if (( len && len + ${(m)#_ftb_groups[i]} > COLUMNS - 5 )); then
     _ftb_headers+=$tmp
     tmp='' && len=0
   fi
@@ -33,7 +33,7 @@ for (( i=1; i<=$#_ftb_groups; i++ )); do
     _ftb_headers+=$tmp$group_colors[i]$_ftb_groups[i]$'\033[00m'
     tmp='' && len=0
   else
-    tmp+=$group_colors[i]${(r:$mlen:)_ftb_groups[i]}$'\033[00m'
+    tmp+=$group_colors[i]${(mr:$mlen:)_ftb_groups[i]}$'\033[00m'
     len+=$mlen
   fi
 done

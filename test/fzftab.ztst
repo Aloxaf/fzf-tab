@@ -412,6 +412,12 @@
 >C1:{·a}
 >C2:{·b}
 
+  comptesteval 'COLUMNS=10; _tst() { compadd -X packages alpha; compadd -X apps beta }'
+  comptest $'tst \t' | grep '^line:'
+  comptesteval COLUMNS=80
+0:a wide group header leaves the first match selectable
+>line: {tst alpha }{}
+
   comptest $'git add dir1\t'
 0:add empty word
 >line: {git add dir1/}{}

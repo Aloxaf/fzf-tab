@@ -768,6 +768,24 @@
 >--color=fg:#ff0000 --prompt='--tmux > '> <safe opts>
 >no-tmux=yes <'--tmux'> <>
 >no-tmux=yes <> <pane opts>
+
+  # Reuse the popup launcher above and select the first input line.
+  (
+    emulate -L zsh
+    source $ZTST_srcdir/../fzf-tab.zsh
+    cd $ZTST_tmp/popup-env || return 1
+    export TMPPREFIX=$PWD/zsh TMUX_PANE=%1
+    path=($PWD $path)
+    print -rl -- "#!$commands[zsh] -f" '
+      zparseopts -E -A opts -prompt: -preview: -print0
+      [[ $#opts == 3 && -z $opts[--prompt] && $opts[--preview] == "echo --height --layout" ]] || exit 1
+      read -r item
+      printf "%s\0" $item' > fzf
+    local line=before
+    ftb-tmux-popup --prompt "" --preview "echo --height --layout" --print0 <<< first > selected
+    [[ $mapfile[selected] == $'first\0' && $line == before ]]
+  )
+0:standalone popup preserves empty arguments, preview options, NUL output and caller variables
 %clean
 
   zmodload -ui zsh/zpty

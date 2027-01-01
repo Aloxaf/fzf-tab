@@ -629,16 +629,16 @@
       return $code
     }
     for code in 0 130; do
-      -ftb-fzf <<< $'\e[31mfirst\n\e[32msecond'
+      -ftb-fzf <<< $'\e[31mfirst\n\e[32mfoo\\\\tbar'
       print $? "$TMPPREFIX"*(N)
     done
   )
 0:group reload works in a private directory removed after selection or cancellation
 >drwx------
->^[[32msecond
+>^[[32mfoo\\tbar
 >0
 >drwx------
->^[[32msecond
+>^[[32mfoo\\tbar
 >130
 
   (

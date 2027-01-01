@@ -374,7 +374,7 @@ fzf-tab-debug() {
       echo $ZSH_NAME $ZSH_VERSION
       echo fzf-tab: $(-ftb-version)
       typeset -p FZF_DEFAULT_OPTS
-      echo $commands[fzf] $(fzf --version)
+      print -r -- $commands[fzf] $(fzf --version)
     } >&2
     zle fzf-tab-complete
     if (( debug_fd != -1 )); then

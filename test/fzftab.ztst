@@ -68,10 +68,9 @@
     disable-fzf-tab
     enable-fzf-tab
     disable-fzf-tab
-    zstyle -s ':completion:*' list-grouped value && print -r -- $value
+    zstyle -t ':completion:*' list-grouped
   )
-0:disabling fzf-tab restores the user's list-grouped setting
->no
+1:disabling fzf-tab preserves disabled grouping
 
   comptest $': \t'
 0:directories and files

@@ -116,6 +116,16 @@ static bool is_simple_ext(const char* pat)
     return true;
 }
 
+static uint32_t ftb_hash_step(uint32_t h, const char* s)
+{
+    if (s) {
+        for (const unsigned char* p = (const unsigned char*)s; *p; p++) {
+            h = (h ^ *p) * 16777619u;
+        }
+    }
+    return (h ^ 0xffu) * 16777619u;
+}
+
 static uint32_t ftb_hash(const char* s)
 {
     uint32_t h = 2166136261u;
@@ -124,6 +134,15 @@ static uint32_t ftb_hash(const char* s)
         h *= 16777619u;
     }
     return h;
+}
+
+static size_t next_pow2_double(size_t n)
+{
+    size_t cap = 16;
+    while (cap < 2 * n && cap <= SIZE_MAX / 2) {
+        cap <<= 1;
+    }
+    return cap;
 }
 
 /* The table is at most half full, so probing always finds a match or an empty slot. */
@@ -425,13 +444,113 @@ static int bin_fzf_tab_compcap_generate(char* nam, char** args, Options ops, UNU
     return 0;
 }
 
-struct file_color {
-    char* begin;
-    char* link;
-    char suffix[2];
+/*
+ * Structured candidate record decoupling capture parsing, colorization,
+ * deduplication, and brief detection from final display serialization.
+ */
+struct ftb_candidate {
+    size_t capture_id;     /* 1-based index into _ftb_compcap (never renumbered) */
+    size_t group_id;       /* 0 if ungrouped, else 1-based group index */
+    char** compcap;        /* owns sepsplit(ftb_compcap[i], "\2") */
+    char** info;           /* owns sepsplit(compcap[1], nul), may be NULL */
+    const char* desc;      /* points into compcap[0] (or "") */
+    const char* word;      /* raw word, points into info[] (or "") */
+    const char* group_str; /* points into info[], or NULL */
+    const char* insert_id; /* points into info[], or NULL if absent */
+    const char* raw_cap;   /* ftb_compcap[i], fallback when insert_id == NULL */
+    char* dpre;            /* owned; color prefix (reset + color) or NULL */
+    char* dsuf;            /* owned; unified field-3 suffix (reset + type + link) or NULL */
+    bool is_dir;           /* matches [[ -d filepath ]] regardless of LIST_TYPES */
 };
 
-static void fzf_tab_colorize(const char* meta_file, struct file_color* fc, const char* reset)
+struct word_group_entry {
+    const char* word;
+    size_t group_id;
+};
+
+static inline bool str_eq_opt(const char* a, const char* b)
+{
+    const char *sa = a ? a : "", *sb = b ? b : "";
+    return sa == sb || !strcmp(sa, sb);
+}
+
+static bool insert_equal(const struct ftb_candidate* a, const struct ftb_candidate* b)
+{
+    if (a->is_dir != b->is_dir || (a->insert_id != NULL) != (b->insert_id != NULL)) {
+        return false;
+    }
+    return a->insert_id
+        ? (!strcmp(a->insert_id, b->insert_id) && !strcmp(a->word, b->word))
+        : !strcmp(a->raw_cap, b->raw_cap);
+}
+
+static uint32_t dedup_hash(const struct ftb_candidate* c)
+{
+    uint32_t h = (2166136261u ^ (uint32_t)c->group_id ^ ((uint32_t)c->is_dir << 31)) * 16777619u;
+    h = ftb_hash_step(h, c->desc);
+    h = ftb_hash_step(h, c->dsuf);
+    if (c->insert_id) {
+        h = ftb_hash_step(h, c->insert_id);
+        return ftb_hash_step(h, c->word);
+    }
+    return ftb_hash_step(h, c->raw_cap);
+}
+
+static bool dedup_equal(const struct ftb_candidate* a, const struct ftb_candidate* b)
+{
+    return a->group_id == b->group_id && !strcmp(a->desc, b->desc)
+        && str_eq_opt(a->dsuf, b->dsuf) && insert_equal(a, b);
+}
+
+/*
+ * Return the metafied byte length of the longest common character prefix of
+ * a[0..a_len) and NUL-terminated b without splitting Meta pairs or UTF-8 chars.
+ */
+static size_t common_prefix_len(const char* a, size_t a_len, const char* b)
+{
+    size_t diff = 0;
+    bool has_high = false;
+    while (diff < a_len && b[diff] != '\0' && a[diff] == b[diff]) {
+        if ((unsigned char)a[diff] >= 0x80) {
+            has_high = true;
+        }
+        diff++;
+    }
+    if (diff == 0 || !has_high) {
+        return diff;
+    }
+    if (diff == a_len && (b[diff] == '\0' || (unsigned char)b[diff] < 0x80)) {
+        return a_len;
+    }
+
+    size_t pos = 0;
+#ifdef MULTIBYTE_SUPPORT
+    if (isset(MULTIBYTE) && MB_CUR_MAX > 1) {
+        mbstate_t mbs_a, mbs_b;
+        memset(&mbs_a, 0, sizeof(mbs_a));
+        memset(&mbs_b, 0, sizeof(mbs_b));
+        while (pos < diff) {
+            int len_a = mb_metacharlenconv_r(a + pos, NULL, &mbs_a);
+            int len_b = mb_metacharlenconv_r(b + pos, NULL, &mbs_b);
+            if (len_a <= 0 || len_a != len_b || pos + (size_t)len_a > diff) {
+                break;
+            }
+            pos += (size_t)len_a;
+        }
+        return pos;
+    }
+#endif
+    while (pos < diff) {
+        size_t clen = (a[pos] == Meta && pos + 1 < a_len) ? 2 : 1;
+        if (pos + clen > diff) {
+            break;
+        }
+        pos += clen;
+    }
+    return pos;
+}
+
+static void fzf_tab_colorize(const char* meta_file, struct ftb_candidate* rec, const char* reset)
 {
     const char* raw_file = unmeta(meta_file);
     struct stat sb;
@@ -439,61 +558,78 @@ static void fzf_tab_colorize(const char* meta_file, struct file_color* fc, const
         return;
     }
 
+    rec->is_dir = S_ISDIR(sb.st_mode);
     const char* color;
-    if (has_list_colors && S_ISLNK(sb.st_mode)) {
-        bool follow_target = mode_color[COL_LN] && !strcmp(mode_color[COL_LN], "target");
+    char* link = NULL;
+
+    if (S_ISLNK(sb.st_mode)) {
         struct stat target_sb;
         bool target_ok = (stat(raw_file, &target_sb) == 0);
+        rec->is_dir = target_ok && S_ISDIR(target_sb.st_mode);
 
-        /* Consume raw_file before calling get_color() so unmeta()'s static buffer is never reused. */
-        char linkbuf[PATH_MAX];
-        ssize_t linklen = readlink(raw_file, linkbuf, sizeof(linkbuf) - 1);
-        char resolved_buf[PATH_MAX];
-        char* resolved = target_ok ? realpath(raw_file, resolved_buf) : NULL;
+        if (has_list_colors) {
+            bool follow_target = mode_color[COL_LN] && !strcmp(mode_color[COL_LN], "target");
 
-        const char* symcolor;
-        if (!target_ok) {
-            if (mode_color[COL_OR]) {
-                color = mode_color[COL_OR];
-            } else if (follow_target) {
-                color = "";
+            /* Consume raw_file before calling get_color() so unmeta()'s static buffer is never reused. */
+            char linkbuf[PATH_MAX];
+            ssize_t linklen = readlink(raw_file, linkbuf, sizeof(linkbuf) - 1);
+            char resolved_buf[PATH_MAX];
+            char* resolved = target_ok ? realpath(raw_file, resolved_buf) : NULL;
+
+            const char* symcolor;
+            if (!target_ok) {
+                if (mode_color[COL_OR]) {
+                    color = mode_color[COL_OR];
+                } else if (follow_target) {
+                    color = "";
+                } else {
+                    color = mode_color[COL_LN];
+                }
+                symcolor = color;
             } else {
-                color = mode_color[COL_LN];
+                if (resolved) {
+                    char* meta_target = metafy(resolved, -1, META_DUP);
+                    symcolor = get_color(meta_target, &target_sb);
+                    zsfree(meta_target);
+                } else {
+                    symcolor = get_color(meta_file, &target_sb);
+                }
+                color = follow_target ? symcolor : mode_color[COL_LN];
+                if (follow_target) {
+                    sb = target_sb;
+                }
             }
-            symcolor = color;
+
+            if (linklen >= 0) {
+                linkbuf[linklen] = '\0';
+                char* meta_link = metafy(linkbuf, (int)linklen, META_DUP);
+                link = FTB_JOIN(mode_color[COL_LC], symcolor, mode_color[COL_RC], meta_link, reset);
+                zsfree(meta_link);
+            }
         } else {
-            if (resolved) {
-                char* meta_target = metafy(resolved, -1, META_DUP);
-                symcolor = get_color(meta_target, &target_sb);
-                zsfree(meta_target);
-            } else {
-                symcolor = get_color(meta_file, &target_sb);
-            }
-            color = follow_target ? symcolor : mode_color[COL_LN];
-            if (follow_target) {
-                sb = target_sb;
-            }
-        }
-
-        if (linklen >= 0) {
-            linkbuf[linklen] = '\0';
-            char* meta_link = metafy(linkbuf, (int)linklen, META_DUP);
-            fc->link = FTB_JOIN(mode_color[COL_LC], symcolor, mode_color[COL_RC], meta_link, reset);
-            zsfree(meta_link);
+            color = NULL;
         }
     } else {
         color = get_color(meta_file, &sb);
     }
 
+    char suffix[2] = { 0, 0 };
     if (isset(opt_list_type)) {
-        char suffix = file_type(sb.st_mode);
-        if (suffix != ' ') {
-            fc->suffix[0] = suffix;
+        char s = file_type(sb.st_mode);
+        if (s != ' ') {
+            suffix[0] = s;
         }
     }
+    const char* end = NULL;
     if (color != NULL) {
-        fc->begin = FTB_JOIN(mode_color[COL_LC], color, mode_color[COL_RC]);
+        rec->dpre = FTB_JOIN(reset, mode_color[COL_LC], color, mode_color[COL_RC]);
+        end = reset;
     }
+    const char* arrow = link ? " -> " : NULL;
+    if (end || suffix[0] || link) {
+        rec->dsuf = FTB_JOIN(end, suffix, arrow, link);
+    }
+    zsfree(link);
 }
 
 static int bin_fzf_tab_candidates_generate(char* nam, char** args, Options ops, UNUSED(int func))
@@ -507,11 +643,17 @@ static int bin_fzf_tab_candidates_generate(char* nam, char** args, Options ops, 
         return compile_patterns(array);
     }
 
+    bool compute_brief = OPT_ISSET(ops, 'b');
+
     char **ftb_compcap = getaparam("_ftb_compcap"), **group_colors = getaparam("group_colors"),
          *default_color = getsparam("default_color"), *prefix = getsparam("prefix");
 
-    if (ftb_compcap == NULL) {
+    if (ftb_compcap == NULL || ftb_compcap[0] == NULL) {
         setaparam("tcandidates", zshcalloc(sizeof(char*)));
+        setsparam("_ftb_desc_prefix", ztrdup(""));
+        if (compute_brief) {
+            setaparam("duplicate_groups", zshcalloc(sizeof(char*)));
+        }
         return 0;
     }
 
@@ -521,86 +663,217 @@ static int bin_fzf_tab_candidates_generate(char* nam, char** args, Options ops, 
 
     static const char nul[] = { Meta, ' ', '\0' };
 
-    char** candidates = zshcalloc(sizeof(char*) * (ftb_compcap_len + 1));
     char* reset = has_list_colors ? FTB_JOIN(mode_color[COL_LC], "0", mode_color[COL_RC]) : NULL;
+    struct ftb_candidate* recs = zshcalloc(ftb_compcap_len * sizeof(*recs));
+    size_t* kept_indices = zalloc(ftb_compcap_len * sizeof(*kept_indices));
+    size_t kept_cnt = 0;
+
+    size_t dedup_cap = 0;
+    size_t* dedup_table = NULL;
+    if (ftb_compcap_len > 1) {
+        dedup_cap = next_pow2_double(ftb_compcap_len);
+        dedup_table = zshcalloc(dedup_cap * sizeof(*dedup_table));
+    }
+
+    char** ftb_groups = compute_brief ? getaparam("_ftb_groups") : NULL;
+    size_t num_groups = ftb_groups ? arrlen(ftb_groups) : 0;
+    bool* dup_groups = (compute_brief && num_groups > 0)
+        ? zshcalloc((num_groups + 1) * sizeof(*dup_groups))
+        : NULL;
+    size_t dup_group_cnt = 0;
+    size_t word_map_cap = 0;
+    struct word_group_entry* word_map = NULL;
+
+    const char* prefix_base = NULL;
+    size_t prefix_len = 0;
+    bool all_same_insert = true;
     bool is_colorful = false;
 
+    /* Single pass: parse, colorize (+ is_dir), desc prefix, brief groups, #624 dedup. */
     for (size_t i = 0; i < ftb_compcap_len; i++) {
-        char *word = "", *group = NULL, *realdir = NULL;
+        struct ftb_candidate* rec = &recs[i];
+        rec->capture_id = i + 1;
+        rec->raw_cap = ftb_compcap[i];
 
-        char** compcap = sepsplit(ftb_compcap[i], "\2", 1, 0);
-        char* desc = compcap[0] ? compcap[0] : "";
-        char** info = (compcap[0] && compcap[1]) ? sepsplit(compcap[1], (char*)nul, 1, 0) : NULL;
+        rec->compcap = sepsplit(ftb_compcap[i], "\2", 1, 0);
+        rec->desc = rec->compcap[0] ? rec->compcap[0] : "";
+        rec->info = (rec->compcap[0] && rec->compcap[1])
+            ? sepsplit(rec->compcap[1], (char*)nul, 1, 0)
+            : NULL;
+        rec->word = "";
 
-        if (info) {
-            for (size_t j = 0; info[j] && info[j + 1]; j += 2) {
-                if (!strcmp(info[j], "word")) {
-                    word = info[j + 1];
-                } else if (!strcmp(info[j], "group")) {
-                    group = info[j + 1];
-                } else if (!strcmp(info[j], "realdir")) {
-                    realdir = info[j + 1];
+        const char* realdir = NULL;
+        if (rec->info) {
+            for (size_t j = 0; rec->info[j] && rec->info[j + 1]; j += 2) {
+                if (!strcmp(rec->info[j], "word")) {
+                    rec->word = rec->info[j + 1];
+                } else if (!strcmp(rec->info[j], "group")) {
+                    rec->group_str = rec->info[j + 1];
+                } else if (!strcmp(rec->info[j], "realdir")) {
+                    realdir = rec->info[j + 1];
+                } else if (!strcmp(rec->info[j], "insert")) {
+                    rec->insert_id = rec->info[j + 1];
                 }
             }
         }
 
-        struct file_color fc = { 0 };
+        if (rec->group_str) {
+            char* endp = NULL;
+            long group_index = strtol(rec->group_str, &endp, 10);
+            if (group_index > 0 && endp && *endp == '\0') {
+                rec->group_id = (size_t)group_index;
+            }
+        }
+
+        if (i == 0) {
+            prefix_base = rec->desc;
+            prefix_len = strlen(rec->desc);
+        } else if (prefix_len > 0) {
+            prefix_len = common_prefix_len(prefix_base, prefix_len, rec->desc);
+        }
+
         if (realdir) {
-            if (*word) {
+            /* Unquote a copy so rec->word keeps the raw capture value for dedup and brief. */
+            char* uword = ztrdup(rec->word);
+            if (*uword) {
                 int one = noerrs, oef = errflag;
                 noerrs = 1;
-                parse_subst_string(word);
-                remnulargs(word);
-                untokenize(word);
+                parse_subst_string(uword);
+                remnulargs(uword);
+                untokenize(uword);
                 noerrs = one;
                 errflag = oef | (errflag & ERRFLAG_INT);
             }
-
-            char* filepath = FTB_JOIN(realdir, word);
-            fzf_tab_colorize(filepath, &fc, reset);
+            char* filepath = FTB_JOIN(realdir, uword);
+            fzf_tab_colorize(filepath, rec, reset);
             zsfree(filepath);
-            if (fc.begin) {
+            zsfree(uword);
+            if (rec->dpre) {
                 is_colorful = true;
             }
         }
 
-        char index[32];
-        snprintf(index, sizeof(index), "%0*zu", index_width, i + 1);
-
-        const char* end = fc.begin ? reset : NULL;
-        const char* arrow = fc.link ? " -> " : NULL;
-        if (group) {
-            long group_index = strtol(group, NULL, 10);
-            const char* color = (group_index > 0 && (size_t)group_index <= group_colors_len)
-                ? group_colors[group_index - 1]
-                : "";
-            candidates[i] = FTB_JOIN(group, "\b", color, prefix, end, fc.begin, nul, group,
-                "\b", desc, nul, end, fc.suffix, arrow, fc.link, nul, index);
-        } else {
-            candidates[i] = FTB_JOIN(default_color, end, fc.begin, nul, desc, nul,
-                end, fc.suffix, arrow, fc.link, nul, index);
+        if (dup_groups && rec->group_id > 0) {
+            if (!word_map) {
+                word_map_cap = next_pow2_double(ftb_compcap_len);
+                word_map = zshcalloc(word_map_cap * sizeof(*word_map));
+            }
+            size_t mask = word_map_cap - 1;
+            size_t slot = ftb_hash(rec->word) & mask;
+            while (word_map[slot].word && strcmp(word_map[slot].word, rec->word)) {
+                slot = (slot + 1) & mask;
+            }
+            if (!word_map[slot].word) {
+                word_map[slot] = (struct word_group_entry) { rec->word, rec->group_id };
+            } else if (word_map[slot].group_id != rec->group_id) {
+                size_t prev_gid = word_map[slot].group_id;
+                if (prev_gid <= num_groups && !dup_groups[prev_gid]) {
+                    dup_groups[prev_gid] = true;
+                    dup_group_cnt++;
+                }
+                if (rec->group_id <= num_groups && !dup_groups[rec->group_id]) {
+                    dup_groups[rec->group_id] = true;
+                    dup_group_cnt++;
+                }
+            }
         }
 
-        zsfree(fc.begin);
-        zsfree(fc.link);
-        if (info) {
-            freearray(info);
+        if (i > 0 && all_same_insert && !insert_equal(&recs[0], rec)) {
+            all_same_insert = false;
         }
-        freearray(compcap);
+
+        if (dedup_table) {
+            size_t mask = dedup_cap - 1;
+            size_t slot = dedup_hash(rec) & mask;
+            while (dedup_table[slot] && !dedup_equal(&recs[dedup_table[slot] - 1], rec)) {
+                slot = (slot + 1) & mask;
+            }
+            if (dedup_table[slot]) {
+                continue;
+            }
+            dedup_table[slot] = i + 1;
+        }
+
+        kept_indices[kept_cnt++] = i;
     }
 
-    zsfree(reset);
+    /* Collapse to a single candidate if every entry shares the same effective insertion. */
+    if (all_same_insert && kept_cnt > 1) {
+        kept_cnt = 1;
+    }
+
+    char** candidates = zshcalloc(sizeof(char*) * (kept_cnt + 1));
+    for (size_t k = 0; k < kept_cnt; k++) {
+        const struct ftb_candidate* rec = &recs[kept_indices[k]];
+        char index[32];
+        snprintf(index, sizeof(index), "%0*zu", index_width, rec->capture_id);
+
+        if (rec->group_str) {
+            const char* color = (rec->group_id > 0 && rec->group_id <= group_colors_len)
+                ? group_colors[rec->group_id - 1]
+                : "";
+            candidates[k] = FTB_JOIN(rec->group_str, "\b", color, prefix, rec->dpre, nul,
+                rec->group_str, "\b", rec->desc, nul, rec->dsuf, nul, index);
+        } else {
+            candidates[k] = FTB_JOIN(
+                default_color, rec->dpre, nul, rec->desc, nul, rec->dsuf, nul, index);
+        }
+    }
+
+    char* desc_prefix = zalloc(prefix_len + 1);
+    if (prefix_len > 0) {
+        memcpy(desc_prefix, prefix_base, prefix_len);
+    }
+    desc_prefix[prefix_len] = '\0';
+
     if (is_colorful) {
         setiparam("colorful", 1);
     }
     setaparam("tcandidates", candidates);
+    setsparam("_ftb_desc_prefix", desc_prefix);
+
+    if (compute_brief) {
+        char** dup_arr = zshcalloc((dup_group_cnt + 1) * sizeof(char*));
+        size_t pos = 0;
+        for (size_t g = 1; g <= num_groups; g++) {
+            if (dup_groups && dup_groups[g]) {
+                char buf[32];
+                snprintf(buf, sizeof(buf), "%zu", g);
+                dup_arr[pos++] = ztrdup(buf);
+            }
+        }
+        setaparam("duplicate_groups", dup_arr);
+    }
+
+    zsfree(reset);
+    if (dup_groups) {
+        zfree(dup_groups, (num_groups + 1) * sizeof(*dup_groups));
+    }
+    if (word_map) {
+        zfree(word_map, word_map_cap * sizeof(*word_map));
+    }
+    if (dedup_table) {
+        zfree(dedup_table, dedup_cap * sizeof(*dedup_table));
+    }
+    zfree(kept_indices, ftb_compcap_len * sizeof(*kept_indices));
+    for (size_t i = 0; i < ftb_compcap_len; i++) {
+        zsfree(recs[i].dpre);
+        zsfree(recs[i].dsuf);
+        if (recs[i].info) {
+            freearray(recs[i].info);
+        }
+        if (recs[i].compcap) {
+            freearray(recs[i].compcap);
+        }
+    }
+    zfree(recs, ftb_compcap_len * sizeof(*recs));
 
     return 0;
 }
 
 static struct builtin bintab[] = {
     BUILTIN("fzf-tab-compcap-generate", 0, bin_fzf_tab_compcap_generate, 0, -1, 0, "io", NULL),
-    BUILTIN("fzf-tab-candidates-generate", 0, bin_fzf_tab_candidates_generate, 0, -1, 0, "i", NULL),
+    BUILTIN("fzf-tab-candidates-generate", 0, bin_fzf_tab_candidates_generate, 0, -1, 0, "ib", NULL),
 };
 
 static struct paramdef patab[] = {
@@ -629,7 +902,7 @@ int enables_(Module m, int** enables) { return handlefeatures(m, &module_feature
 
 int boot_(UNUSED(Module m))
 {
-    fzf_tab_module_version = ztrdup("0.2.3");
+    fzf_tab_module_version = ztrdup("0.2.4");
     // different zsh version may have different value of list_type's index
     // so query it dynamically
     opt_list_type = optlookup("list_types");

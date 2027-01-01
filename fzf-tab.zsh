@@ -178,7 +178,8 @@ builtin unalias -m '[^+]*'
 
   emulate -L zsh -o extended_glob
 
-  local _ftb_query _ftb_complist=() _ftb_headers=() command opts
+  local _ftb_query _ftb_complist=() _ftb_headers=() _ftb_desc_prefix command opts
+  unset _ftb_desc_prefix
 
   # If there is an unambiguous prefix longer than what was typed, let zsh insert
   # it. Check this before building the list, which is wasted work in this case.
@@ -621,24 +622,24 @@ typeset -ga _ftb_group_colors=(
           "See https://github.com/Aloxaf/fzf-tab/pull/132 for more information%f%b"
   fi
 
-  local module_version=0.2.3
+  typeset -g _ftb_module_version=0.2.4
   if [[ -n $FZF_TAB_HOME/modules/Src/aloxaf/fzftab.(so|bundle)(#qN) ]]; then
     module_path+=("$FZF_TAB_HOME/modules/Src")
     zmodload aloxaf/fzftab # if this fails, we fall back to ls-colors.zsh below
 
-    if [[ $FZF_TAB_MODULE_VERSION != $module_version ]]; then
+    if [[ $FZF_TAB_MODULE_VERSION != $_ftb_module_version ]]; then
       zmodload -ui aloxaf/fzftab
       local rebuild
       print -Pn "%F{yellow}fzftab module needs to be rebuilt, rebuild now?[y/N]:%f"
       if read -q rebuild && build-fzf-tab-module; then
         zmodload aloxaf/fzftab
-        [[ $FZF_TAB_MODULE_VERSION == $module_version ]] || zmodload -ui aloxaf/fzftab
+        [[ $FZF_TAB_MODULE_VERSION == $_ftb_module_version ]] || zmodload -ui aloxaf/fzftab
       fi
     fi
   fi
 
   # Only needed when the module is not available (or failed to load).
-  [[ $FZF_TAB_MODULE_VERSION == $module_version ]] || source "$FZF_TAB_HOME"/lib/zsh-ls-colors/ls-colors.zsh fzf-tab-lscolors
+  [[ $FZF_TAB_MODULE_VERSION == $_ftb_module_version ]] || source "$FZF_TAB_HOME"/lib/zsh-ls-colors/ls-colors.zsh fzf-tab-lscolors
 }
 
 enable-fzf-tab

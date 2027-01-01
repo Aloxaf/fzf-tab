@@ -22,22 +22,27 @@ for qtype in $query_string; do
     continue
   fi
 
-  (( $#keys )) || keys=("${(@)_ftb_compcap%$'\2'*}")
   if [[ $qtype == prefix ]]; then
-    # find the longest common prefix among descriptions
-    tmp=$keys[1]
-    local MATCH match mbegin mend prefix=(${(s::)tmp})
-    for key in "${(@)keys:1}"; do
-      (( $#tmp )) || break
-      [[ $key == $tmp* ]] && continue
-      # interpose characters from the current common prefix and $key and see how
-      # many pairs of equal characters we get at the start of the resulting string
-      [[ ${(j::)${${(s::)key[1,$#tmp]}:^prefix}} =~ '^(((.)\3)*)' ]]
-      # truncate common prefix and maintain loop invariant: ${(s::)tmp} == $prefix
-      tmp[$#MATCH/2+1,-1]=""
-      prefix[$#MATCH/2+1,-1]=()
-    done
+    if (( $+_ftb_desc_prefix )); then
+      tmp=$_ftb_desc_prefix
+    else
+      (( $#keys )) || keys=("${(@)_ftb_compcap%$'\2'*}")
+      # find the longest common prefix among descriptions
+      tmp=$keys[1]
+      local MATCH match mbegin mend prefix=(${(s::)tmp})
+      for key in "${(@)keys:1}"; do
+        (( $#tmp )) || break
+        [[ $key == $tmp* ]] && continue
+        # interpose characters from the current common prefix and $key and see how
+        # many pairs of equal characters we get at the start of the resulting string
+        [[ ${(j::)${${(s::)key[1,$#tmp]}:^prefix}} =~ '^(((.)\3)*)' ]]
+        # truncate common prefix and maintain loop invariant: ${(s::)tmp} == $prefix
+        tmp[$#MATCH/2+1,-1]=""
+        prefix[$#MATCH/2+1,-1]=()
+      done
+    fi
   else
+    (( $#keys )) || keys=("${(@)_ftb_compcap%$'\2'*}")
     # Zsh can match words whose descriptions omit the input. Check what
     # fzf will search, using its default smart-case behavior.
     local pat="^*${(b)tmp}*"

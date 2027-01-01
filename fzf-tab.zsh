@@ -570,19 +570,15 @@ toggle-fzf-tab() {
   fi
 }
 
-build-fzf-tab-module() {
-  {
-    pushd -q $FZF_TAB_HOME/modules
-    if -ftb-build-module $@; then
-      print -P "%F{green}%BThe module has been built successfully. Please restart zsh to apply it.%f%b"
-    else
-      print -P -u2 "%F{red}%BThe module building has failed. See the output above for details.%f%b"
-      return 1
-    fi
-  } always {
-    popd -q
-  }
-}
+build-fzf-tab-module() (
+  builtin cd -q "$FZF_TAB_HOME/modules" || return 1
+  if -ftb-build-module "$@"; then
+    print -P "%F{green}%BThe module has been built successfully. Please restart zsh to apply it.%f%b"
+  else
+    print -P -u2 "%F{red}%BThe module building has failed. See the output above for details.%f%b"
+    return 1
+  fi
+)
 
 zmodload zsh/zutil
 zmodload zsh/mapfile

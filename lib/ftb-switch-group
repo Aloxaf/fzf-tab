@@ -29,7 +29,7 @@ fi
 # the index starts from 2, because switching from "all" to "group 1" looks weird
 local current=2
 if (( $#group_sgr_prefixes > 0 )) && [[ -f $tmp_dir/current-group.$pid ]]; then
-  current=$(( $(<$tmp_dir/current-group.$pid) + offset ))
+  current=$(( mapfile[$tmp_dir/current-group.$pid] + offset ))
 fi
 (( current > $#group_sgr_prefixes )) && current=1
 (( current == 0 )) && current=$#group_sgr_prefixes
@@ -40,7 +40,7 @@ local sgr_on='' sgr_off='' style
 local -a active_style_tokens sgr_on_codes sgr_off_codes
 active_style_tokens=(${(s:,:)active_group_style})
 
-if (( ${active_style_tokens[(I)none]} )); then
+if (( active_style_tokens[(I)none] )); then
   active_style_tokens=(none)
 fi
 

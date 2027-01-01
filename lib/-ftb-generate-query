@@ -27,7 +27,7 @@ for qtype in $query_string; do
     # find the longest common prefix among descriptions
     tmp=$keys[1]
     local MATCH match mbegin mend prefix=(${(s::)tmp})
-    for key in "${(@)keys:1}"; do
+    for key in "${(@)keys[2,-1]}"; do
       (( $#tmp )) || break
       [[ $key == $tmp* ]] && continue
       # interpose characters from the current common prefix and $key and see how
@@ -44,7 +44,7 @@ for qtype in $query_string; do
     [[ $tmp == *[[:upper:]]* ]] || pat="(#i)$pat"
     (( $keys[(i)$~pat] <= $#keys )) && continue
   fi
-  if (( $query_string[(I)longest] )); then
+  if (( query_string[(I)longest] )); then
     (( $#tmp > $#_ftb_query )) && _ftb_query=$tmp
   elif [[ -n $tmp ]]; then
     _ftb_query=$tmp && break

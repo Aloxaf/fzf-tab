@@ -15,14 +15,14 @@ fi
 
 # fallback to fzf if it is not running in tmux
 if (( ! $+TMUX_PANE )); then
-  fzf $@
+  fzf "$@"
   return
 fi
 
 local ret=0
 
-local -a fzf_opts=($@)
-fzf_opts=(${${fzf_opts/--height*}/--layout*})
+# Let fzf parse option values intact, then override the popup geometry.
+local -a fzf_opts=("$@" --no-height)
 
 # get position of cursor and size of window
 local -a tmp=($(command tmux display-message -p "#{pane_top} #{cursor_y} #{pane_left} #{cursor_x} #{window_height} #{window_width} #{status} #{status-position}"))
@@ -48,7 +48,7 @@ local -r dir
     command cat > $completions
   fi
 
-  local text REPLY comp_lines comp_length length popup_pad popup_min_size smart_tab_bindings
+  local line comp_lines comp_length length popup_pad popup_min_size smart_tab_bindings
 
   zstyle -a ":fzf-tab:$_ftb_curcontext" popup-pad popup_pad || popup_pad=(0 0)
   zstyle -a ":fzf-tab:$_ftb_curcontext" popup-min-size popup_min_size || popup_min_size=(0 0)
@@ -120,7 +120,7 @@ local -r dir
   tmux popup -x $popup_x -y $popup_y \
        -w $popup_width -h $popup_height \
        -d $PWD -E ". ${(qq)dir}/fzf-$$" || ret=$?
-  [[ -f $dir/result-$$ ]] && print -r -- "$(<$dir/result-$$)"
+  print -rn -- $mapfile[$dir/result-$$]
 } always {
   (( $+IN_FZF_TAB )) || command rm -rf -- $dir
 }

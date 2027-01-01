@@ -469,6 +469,14 @@
 >C1:{BarFoo}
 >C1:{foo1}
 
+  touch dir1/'logo[a]'{1,2}'[a]'
+  comptesteval 'zstyle ":fzf-tab:*" query-string input'
+  comptest $': \'dir1/logo[a][a]\'\C-b\C-b\C-b\C-b\t' | grep '^QUERY:'
+  comptesteval 'zstyle -d ":fzf-tab:*" query-string'
+  rm dir1/'logo[a]'{1,2}'[a]'
+0:keep bracketed input when the same text follows the cursor
+>QUERY:{logo[a]}
+
   comptesteval $'cd dir1'
   comptest $': ../d\t'
   comptesteval $'cd ..'

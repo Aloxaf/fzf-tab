@@ -933,7 +933,7 @@
     emulate -L zsh -o extended_glob
     source "$ZTST_srcdir/../fzf-tab.zsh"
     source "$ZTST_srcdir/../lib/zsh-ls-colors/ls-colors.zsh" fzf-tab-lscolors
-    FZF_TAB_MODULE_VERSION=0.2.3
+    FZF_TAB_MODULE_VERSION=0.2.4
     local _ftb_curcontext="fallback-test" _ftb_desc_prefix
     local -Ua _ftb_groups=("g1" "g2" "g3")
     local -a _ftb_complist=() _ftb_compcap=(
@@ -951,8 +951,150 @@
         print -r -- "fallback mismatch: count=$#_ftb_complist groups=${(j:,:)_ftb_groups} pfx=$+_ftb_desc_prefix"
         return 1
       }
+    zstyle ":fzf-tab:*" show-group full
+    zstyle ":completion:*" sort true
+    _ftb_groups=(g{1..12}) _ftb_compcap=()
+    local i; for (( i = 12; i >= 1; i-- )) _ftb_compcap+=("i$i"$'\2<\0>\0group\0'"$i"$'\0insert\0'1$'\0word\0'"w$i")
+    -ftb-generate-complist
+    local -a got=(${${(@)_ftb_complist#*$'\0'}%%$'\0'*}) exp=(i{1..12})
+    [[ ${(j:,:)got} == ${(j:,:)exp} && ${(j::)_ftb_complist} != *$'\b'* ]] || {
+      print -r -- "fallback 12-group mismatch: ${(j:,:)got}"
+      return 1
+    }
   )
-0:mismatched module version falls back cleanly to pure Zsh dedup and brief
+0:mismatched module version falls back cleanly to pure Zsh dedup, brief, and numeric group sort
+
+  comptesteval '
+  _tst() {
+    local i
+    for (( i = 1; i <= 12; i++ )) compadd -X "grp$i" "z$i"
+    for (( i = 12; i >= 1; i-- )) compadd -X "grp$i" "a$i"
+    compadd u_z u_a
+  }
+  zstyle ":fzf-tab:*:tst:*" group-colors "<LC><C"{1..9}">""<RC>" "<LC><CA><RC>" "<LC><CB><RC>" "<LC><CC><RC>"
+  zstyle ":fzf-tab:*:tst:*" show-group quiet'
+  comptest $'tst \t' | grep -E '^(line:|C0:|C1:|C2:|C9:|CA:|CC:)'
+  comptesteval '
+  _tst() { local -a lbl=(same same); compadd -X g1 -d lbl -- bravo alpha }
+  zstyle ":fzf-tab:*:tst:*" fzf-flags -n 1'
+  comptest $'tst \t' | grep '^line:'
+  comptesteval 'zstyle ":fzf-tab:*:tst:*" fzf-flags -n 2'
+  comptest $'tst \t' | grep '^line:'
+  comptesteval '
+  _tst() {
+    local -a lbl=($'\''1\bkeep'\'')
+    compadd -X g2 z2; compadd -X g1 -d lbl keep; compadd -X g10 a10; compadd -X g2 a2; compadd u0
+  }
+  zstyle ":completion:*:tst:*" sort false
+  zstyle -d ":fzf-tab:*:tst:*" fzf-flags'
+  comptest $'tst \t' | cat -v
+  comptesteval 'zstyle -d ":completion:*:tst:*" sort; zstyle -d ":fzf-tab:*:tst:*"'
+0:numeric 12-group order, ungrouped-first, same-desc stability, and sort-false capture order
+>line: {tst u_a }{}
+>C0:{u_a}
+>C0:{u_z}
+>C1:{·a1}
+>C1:{·z1}
+>C2:{·a2}
+>C2:{·z2}
+>C9:{·a9}
+>C9:{·z9}
+>CA:{·a10}
+>CA:{·z10}
+>CC:{·a12}
+>CC:{·z12}
+>line: {tst bravo }{}
+>line: {tst alpha }{}
+>line: {tst z2 }{}
+>QUERY:{}
+>C1:{M-BM-7z2}
+>C2:{M-BM-71^Hkeep}
+>C3:{M-BM-7a10}
+>C1:{M-BM-7a2}
+>C0:{u0}
+
+  (
+    emulate -L zsh -o extended_glob
+    source "$ZTST_srcdir/../fzf-tab.zsh"
+    mkdir -p "$ZTST_tmp/sort-mat/d_dir/same" "$ZTST_tmp/sort-mat/d_file" && cd "$ZTST_tmp/sort-mat" || return 1
+    touch a_cyan.txt b_purple.jpg c_red.tar.gz d_file/same '目标.txt'
+    ln -s '目标.txt' '链_z'; ln -s '目标.txt' '链_a'
+    local -Ua locs=(C ${FTB_UTF8_LANG:+$FTB_UTF8_LANG})
+    local c
+    for c in en_US.utf8 en_US.UTF-8 zh_CN.utf8 zh_CN.UTF-8; do
+      locale -a 2>/dev/null | grep -Fxq "$c" && locs+=("$c")
+    done
+    local -a col_cap=(
+      "c_red.tar.gz"$'\2<\0>\0group\0'1$'\0realdir\0'"$PWD/"$'\0insert\0'1$'\0word\0c_red.tar.gz'
+      "b_purple.jpg"$'\2<\0>\0group\0'1$'\0realdir\0'"$PWD/"$'\0insert\0'1$'\0word\0b_purple.jpg'
+      "a_cyan.txt"$'\2<\0>\0group\0'1$'\0realdir\0'"$PWD/"$'\0insert\0'1$'\0word\0a_cyan.txt'
+      "same"$'\2<\0>\0group\0'1$'\0realdir\0'"$PWD/d_dir/"$'\0insert\0'2$'\0word\0same'
+      "same"$'\2<\0>\0group\0'1$'\0realdir\0'"$PWD/d_file/"$'\0insert\0'3$'\0word\0same'
+      "链_z"$'\2<\0>\0realdir\0'"$PWD/"$'\0insert\0'1$'\0word\0链_z'
+      "链_a"$'\2<\0>\0realdir\0'"$PWD/"$'\0insert\0'1$'\0word\0链_a'
+    )
+    check_colored() {
+      local tag=$1; -ftb-generate-complist
+      local -a g=(${${(@)_ftb_complist#*$'\0'}%%$'\0'*})
+      local f6=${${${_ftb_complist[6]#*$'\0'}#*$'\0'}%%$'\0'*} f7=${${${_ftb_complist[7]#*$'\0'}#*$'\0'}%%$'\0'*}
+      [[ ${(j:,:)g} == "链_a,链_z,a_cyan.txt,b_purple.jpg,c_red.tar.gz,same,same" && $f6 != */ && $f7 == */ ]] || {
+        print -r -- "$tag mismatch: ${(j:,:)g} dsuf=<${(V)f6}|${(V)f7}>"; return 1
+      }
+    }
+    local loc
+    for loc in "${locs[@]}"; do
+      (
+        export LC_ALL=$loc
+        local _ftb_curcontext="loc-sort"
+        local -Ua _ftb_groups=(g{1..12})
+        local -a _ftb_compcap=() _ftb_complist=() _ftb_headers=()
+        zstyle ":completion:loc-sort" sort true
+        zstyle ":completion:loc-sort" list-colors "*.tar.gz=01;31" "*.jpg=01;35" "*.txt=36" "ln=01;36"
+        # 1) 12 groups + ungrouped numeric order & ftb-switch-group F2 -> group 2
+        local i; for (( i = 12; i >= 1; i-- )) _ftb_compcap+=("i$i"$'\2<\0>\0group\0'"$i"$'\0insert\0'1$'\0word\0'"w$i")
+        _ftb_compcap+=("u0"$'\2<\0>\0insert\0'1$'\0word\0wu')
+        -ftb-generate-complist
+        local -a got=(${${(@)_ftb_complist#*$'\0'}%%$'\0'*}) exp=(u0 i{1..12})
+        [[ ${(j:,:)got} == ${(j:,:)exp} && ${(j::)_ftb_complist} != *$'\b'* ]] || {
+          print -r -- "12-group mismatch in $loc: ${(j:,:)got}"; return 1
+        }
+        _ftb_compcap[-1]=()
+        -ftb-generate-complist
+        COLUMNS=80 -ftb-generate-header
+        local sw="$ZTST_tmp/sort-mat/sw-$$"; mkdir -p "$sw"
+        builtin print -rl -- $_ftb_headers $_ftb_complist > "$sw/completions.$$"
+        local -a sw_out=(${(f)"$(ftb-switch-group $$ $#_ftb_headers bold "$sw" 1)"})
+        rm -rf "$sw"
+        [[ ${${sw_out[-1]#*$'\0'}%%$'\0'*} == i2 ]] || { print -r -- "switch-group mismatch in $loc: ${sw_out[-1]}"; return 1 }
+        # 2) Color-independent order, multibyte symlinks, dsuf tie-break, and non-GNU fallback
+        _ftb_groups=(g1) _ftb_compcap=("${col_cap[@]}")
+        check_colored "active/$loc" || return 1
+        (
+          zmodload -ui aloxaf/fzftab >/dev/null 2>&1 || true
+          unset FZF_TAB_MODULE_VERSION
+          source "$ZTST_srcdir/../lib/zsh-ls-colors/ls-colors.zsh" fzf-tab-lscolors
+          typeset -gi _ftb_gnu_sort=0
+          check_colored "nongnu/$loc"
+        ) || return 1
+        # 3) CJK collation-equivalent chars retained and consistent with host locale
+        if [[ $loc == *(utf8|UTF-8)* ]]; then
+          _ftb_groups=(g1) _ftb_compcap=(
+            "㐁"$'\2<\0>\0group\0'1$'\0insert\0'1$'\0word\0w1'
+            "㐀"$'\2<\0>\0group\0'1$'\0insert\0'2$'\0word\0w2'
+          )
+          -ftb-generate-complist
+          got=(${${(@)_ftb_complist#*$'\0'}%%$'\0'*})
+          local -a fwd=(㐁 㐀) rev=(㐀 㐁)
+          fwd=(${(@o)fwd}); rev=(${(@o)rev})
+          local cjk_exp=${${${(M)${fwd[1]}:#㐁}:+${${(M)${rev[1]}:#㐀}:+㐁,㐀}}:-${(j:,:)fwd}}
+          (( $#_ftb_complist == 2 )) && [[ ${(j:,:)got} == "$cjk_exp" ]] || {
+            print -r -- "CJK mismatch in $loc: got ${(j:,:)got}, expected $cjk_exp"; return 1
+          }
+        fi
+      ) || return 1
+    done
+  )
+0:numeric group order, switch-group alignment, color/dsuf sorting, non-GNU fallback, and CJK retention hold across locales
 %clean
 
   zmodload -ui zsh/zpty

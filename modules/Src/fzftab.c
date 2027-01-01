@@ -632,6 +632,72 @@ static void fzf_tab_colorize(const char* meta_file, struct ftb_candidate* rec, c
     zsfree(link);
 }
 
+struct ftb_sort_item {
+    size_t rec_idx;
+    size_t group_id;
+    size_t capture_id;
+    const char* desc;
+    const char* dsuf;
+};
+
+static const char* unmetafy_key(const char* s)
+{
+    if (!s || !*s) {
+        return "";
+    }
+    if (!strchr(s, (unsigned char)Meta)) {
+        return s;
+    }
+    return unmetafy(dupstring(s), NULL);
+}
+
+static int ftb_sort_cmp(const void* pa, const void* pb)
+{
+    const struct ftb_sort_item* a = (const struct ftb_sort_item*)pa;
+    const struct ftb_sort_item* b = (const struct ftb_sort_item*)pb;
+
+    if (a->group_id != b->group_id) {
+        return a->group_id < b->group_id ? -1 : 1;
+    }
+    int cmp = strcoll(a->desc, b->desc);
+    if (cmp != 0) {
+        return cmp;
+    }
+    if (a->dsuf != b->dsuf) {
+        cmp = strcoll(a->dsuf, b->dsuf);
+        if (cmp != 0) {
+            return cmp;
+        }
+    }
+    return a->capture_id < b->capture_id ? -1 : (a->capture_id > b->capture_id ? 1 : 0);
+}
+
+/*
+ * Sort surviving candidates by (group_id, strcoll(desc), strcoll(dsuf), capture_id).
+ * Decode metafied keys on Zsh's temporary heap beforehand because unmeta() reuses
+ * a shared static buffer and cannot be called inside a qsort comparator.
+ */
+static void sort_candidates(const struct ftb_candidate* recs, size_t* kept_indices, size_t kept_cnt)
+{
+    pushheap();
+    struct ftb_sort_item* items = zhalloc(kept_cnt * sizeof(*items));
+    for (size_t k = 0; k < kept_cnt; k++) {
+        const struct ftb_candidate* rec = &recs[kept_indices[k]];
+        items[k] = (struct ftb_sort_item) {
+            .rec_idx = kept_indices[k],
+            .group_id = rec->group_id,
+            .capture_id = rec->capture_id,
+            .desc = unmetafy_key(rec->desc),
+            .dsuf = unmetafy_key(rec->dsuf),
+        };
+    }
+    qsort(items, kept_cnt, sizeof(*items), ftb_sort_cmp);
+    for (size_t k = 0; k < kept_cnt; k++) {
+        kept_indices[k] = items[k].rec_idx;
+    }
+    popheap();
+}
+
 static int bin_fzf_tab_candidates_generate(char* nam, char** args, Options ops, UNUSED(int func))
 {
     if (OPT_ISSET(ops, 'i')) {
@@ -644,6 +710,7 @@ static int bin_fzf_tab_candidates_generate(char* nam, char** args, Options ops, 
     }
 
     bool compute_brief = OPT_ISSET(ops, 'b');
+    bool do_sort = OPT_ISSET(ops, 's');
 
     char **ftb_compcap = getaparam("_ftb_compcap"), **group_colors = getaparam("group_colors"),
          *default_color = getsparam("default_color"), *prefix = getsparam("prefix");
@@ -687,7 +754,6 @@ static int bin_fzf_tab_candidates_generate(char* nam, char** args, Options ops, 
     const char* prefix_base = NULL;
     size_t prefix_len = 0;
     bool all_same_insert = true;
-    bool is_colorful = false;
 
     /* Single pass: parse, colorize (+ is_dir), desc prefix, brief groups, #624 dedup. */
     for (size_t i = 0; i < ftb_compcap_len; i++) {
@@ -748,9 +814,6 @@ static int bin_fzf_tab_candidates_generate(char* nam, char** args, Options ops, 
             fzf_tab_colorize(filepath, rec, reset);
             zsfree(filepath);
             zsfree(uword);
-            if (rec->dpre) {
-                is_colorful = true;
-            }
         }
 
         if (dup_groups && rec->group_id > 0) {
@@ -802,6 +865,10 @@ static int bin_fzf_tab_candidates_generate(char* nam, char** args, Options ops, 
         kept_cnt = 1;
     }
 
+    if (do_sort && kept_cnt > 1) {
+        sort_candidates(recs, kept_indices, kept_cnt);
+    }
+
     char** candidates = zshcalloc(sizeof(char*) * (kept_cnt + 1));
     for (size_t k = 0; k < kept_cnt; k++) {
         const struct ftb_candidate* rec = &recs[kept_indices[k]];
@@ -812,8 +879,8 @@ static int bin_fzf_tab_candidates_generate(char* nam, char** args, Options ops, 
             const char* color = (rec->group_id > 0 && rec->group_id <= group_colors_len)
                 ? group_colors[rec->group_id - 1]
                 : "";
-            candidates[k] = FTB_JOIN(rec->group_str, "\b", color, prefix, rec->dpre, nul,
-                rec->group_str, "\b", rec->desc, nul, rec->dsuf, nul, index);
+            candidates[k]
+                = FTB_JOIN(color, prefix, rec->dpre, nul, rec->desc, nul, rec->dsuf, nul, index);
         } else {
             candidates[k] = FTB_JOIN(
                 default_color, rec->dpre, nul, rec->desc, nul, rec->dsuf, nul, index);
@@ -826,9 +893,6 @@ static int bin_fzf_tab_candidates_generate(char* nam, char** args, Options ops, 
     }
     desc_prefix[prefix_len] = '\0';
 
-    if (is_colorful) {
-        setiparam("colorful", 1);
-    }
     setaparam("tcandidates", candidates);
     setsparam("_ftb_desc_prefix", desc_prefix);
 
@@ -873,7 +937,7 @@ static int bin_fzf_tab_candidates_generate(char* nam, char** args, Options ops, 
 
 static struct builtin bintab[] = {
     BUILTIN("fzf-tab-compcap-generate", 0, bin_fzf_tab_compcap_generate, 0, -1, 0, "io", NULL),
-    BUILTIN("fzf-tab-candidates-generate", 0, bin_fzf_tab_candidates_generate, 0, -1, 0, "ib", NULL),
+    BUILTIN("fzf-tab-candidates-generate", 0, bin_fzf_tab_candidates_generate, 0, -1, 0, "ibs", NULL),
 };
 
 static struct paramdef patab[] = {
@@ -902,7 +966,7 @@ int enables_(Module m, int** enables) { return handlefeatures(m, &module_feature
 
 int boot_(UNUSED(Module m))
 {
-    fzf_tab_module_version = ztrdup("0.2.4");
+    fzf_tab_module_version = ztrdup("0.2.5");
     // different zsh version may have different value of list_type's index
     // so query it dynamically
     opt_list_type = optlookup("list_types");

@@ -622,7 +622,7 @@ typeset -ga _ftb_group_colors=(
           "See https://github.com/Aloxaf/fzf-tab/pull/132 for more information%f%b"
   fi
 
-  typeset -g _ftb_module_version=0.2.4
+  typeset -g _ftb_module_version=0.2.5
   if [[ -n $FZF_TAB_HOME/modules/Src/aloxaf/fzftab.(so|bundle)(#qN) ]]; then
     module_path+=("$FZF_TAB_HOME/modules/Src")
     zmodload aloxaf/fzftab # if this fails, we fall back to ls-colors.zsh below

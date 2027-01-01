@@ -4,22 +4,6 @@
 autoload -Uz zmathfunc
 zmathfunc
 
-local tmp_dir=${TMPPREFIX:-/tmp/zsh}-fzf-tab-$USER
-[[ -d $tmp_dir ]] || command mkdir $tmp_dir
-
-local ftb_preview_init
-ftb_preview_init=$(<"$FZF_TAB_HOME/lib/-ftb-preview.tpl")
-
-# Inject resolved paths (these MUST refer to the correct pid used to create the files)
-local compcap_file="$tmp_dir/compcap.$$"
-local groups_file="$tmp_dir/groups.$$"
-
-ftb_preview_init=${ftb_preview_init//__FTB_COMPCAP__/${(q)compcap_file}}
-ftb_preview_init=${ftb_preview_init//__FTB_GROUPS__/${(q)groups_file}}
-
-# Inject the dump of 'words'
-ftb_preview_init=${ftb_preview_init//__FTB_WORDS_DUMP__/$(typeset -p words)}
-
 local default_binds=tab:down,btab:up,change:top,ctrl-space:toggle,bspace:backward-delete-char/eof,ctrl-h:backward-delete-char/eof
 local fzf_command fzf_flags fzf_preview debug_command tmp switch_group active_group_style fzf_pad fzf_min_height binds
 local ret=0
@@ -45,70 +29,88 @@ local -a _active_style_valid=(${(M)_active_style_lower:#(bold|underline|reverse|
 local -a _active_style_sorted=(${(ou)_active_style_valid})
 local normalized_active_group_style=${${(j:,:)_active_style_sorted}:-none}
 
-print -rl -- $_ftb_compcap > $tmp_dir/compcap.$$
-print -rl -- $_ftb_groups  > $tmp_dir/groups.$$
-print -r -- "$ftb_preview_init" > $tmp_dir/ftb_preview_init.$$
+local tmp_dir
+tmp_dir=$(command mktemp -d ${TMPPREFIX:-/tmp/zsh}-fzf-tab-XXXXXXXXXX) || return 1
+# A custom fzf-command can be a shell function with access to our locals.
+local -r tmp_dir
+{
+  local ftb_preview_init
+  ftb_preview_init=$(<"$FZF_TAB_HOME/lib/-ftb-preview.tpl")
 
-local ftb_init=". ${(q)tmp_dir}/ftb_preview_init.$$ {f}"$'\n'
-binds=${binds//{_FTB_INIT_}/$ftb_init}
+  # Inject resolved paths (these MUST refer to the correct pid used to create the files)
+  local compcap_file="$tmp_dir/compcap.$$"
+  local groups_file="$tmp_dir/groups.$$"
 
-local -i header_lines=$#_ftb_headers
-local -i lines=$(( $#_ftb_complist + fzf_pad + header_lines ))
-local reload_command="$commands[zsh] -f $FZF_TAB_HOME/lib/ftb-switch-group $$ $header_lines $normalized_active_group_style $tmp_dir"
+  ftb_preview_init=${ftb_preview_init//__FTB_COMPCAP__/${(q)compcap_file}}
+  ftb_preview_init=${ftb_preview_init//__FTB_GROUPS__/${(q)groups_file}}
 
-# detect if we will use tmux popup
-local use_tmux_popup=0
-if [[ $fzf_command == "ftb-tmux-popup" ]]; then
-  use_tmux_popup=1
-fi
+  # Inject the dump of 'words'
+  ftb_preview_init=${ftb_preview_init//__FTB_WORDS_DUMP__/$(typeset -p words)}
 
-if (( ! use_tmux_popup )); then
-  # fzf will cause the current line to refresh, so move the cursor down.
-  echoti cud1 >/dev/tty
-  # reset cursor before call fzf
-  echoti cnorm >/dev/tty 2>/dev/null
-fi
+  print -rl -- $_ftb_compcap > $compcap_file
+  print -rl -- $_ftb_groups  > $groups_file
+  print -r -- "$ftb_preview_init" > $tmp_dir/ftb_preview_init.$$
+  command cat > $tmp_dir/completions.$$
 
-command cat > $tmp_dir/completions.$$
+  local ftb_init=". ${(q)tmp_dir}/ftb_preview_init.$$ {f}"$'\n'
+  binds=${binds//{_FTB_INIT_}/$ftb_init}
 
-local fzf_default_opts='' fzf_default_opts_file=''
-if [[ "$use_fzf_default_opts" == "yes" ]]; then
-  fzf_default_opts=$FZF_DEFAULT_OPTS
-  fzf_default_opts_file=$FZF_DEFAULT_OPTS_FILE
-fi
+  local -i header_lines=$#_ftb_headers
+  local -i lines=$(( $#_ftb_complist + fzf_pad + header_lines ))
+  local reload_command="${(q)commands[zsh]} -f ${(q)FZF_TAB_HOME}/lib/ftb-switch-group $$ $header_lines $normalized_active_group_style ${(q)tmp_dir}"
 
-# MSYS can rewrite --expect=/ as a Windows path. Keep fzf's strings literal
-# without disabling path conversion for tools run by previews and bindings.
-if [[ $OSTYPE == (msys|cygwin) ]]; then
-  local -x MSYS2_ARG_CONV_EXCL=$MSYS2_ARG_CONV_EXCL
-  [[ $MSYS2_ARG_CONV_EXCL == '*' ]] ||
-    MSYS2_ARG_CONV_EXCL+="${MSYS2_ARG_CONV_EXCL:+;}--expect=;--query=;--bind=;--preview="
-fi
+  # detect if we will use tmux popup
+  local use_tmux_popup=0
+  if [[ $fzf_command == "ftb-tmux-popup" ]]; then
+    use_tmux_popup=1
+  fi
 
-FZF_DEFAULT_OPTS=$fzf_default_opts FZF_DEFAULT_OPTS_FILE=$fzf_default_opts_file \
-  SHELL=$ZSH_NAME ${(z)fzf_command} \
-  --ansi \
-  --bind=$binds \
-  --bind="${switch_group[1]}:reload($reload_command -1),${switch_group[2]}:reload($reload_command 1)" \
-  --cycle \
-  --delimiter='\x00' \
-  --expect=$continuous_trigger,$print_query,$accept_line \
-  --header-lines=$header_lines \
-  --height=${FZF_TMUX_HEIGHT:=$(( min(max(lines, fzf_min_height), LINES / 3 * 2)  ))} \
-  --layout=reverse \
-  --multi \
-  --nth=2,3 \
-  --with-nth=1..3 \
-  --print-query \
-  --query=$_ftb_query \
-  --tiebreak=begin \
-  ${fzf_preview:+--preview=${ftb_init}$fzf_preview} \
-  $fzf_flags < $tmp_dir/completions.$$ || ret=$?
+  if (( ! use_tmux_popup )); then
+    # fzf will cause the current line to refresh, so move the cursor down.
+    echoti cud1 >/dev/tty
+    # reset cursor before call fzf
+    echoti cnorm >/dev/tty 2>/dev/null
+  fi
 
-if (( ! use_tmux_popup )); then
-  echoti civis >/dev/tty 2>/dev/null
-  echoti cuu1 >/dev/tty
-fi
+  local fzf_default_opts='' fzf_default_opts_file=''
+  if [[ "$use_fzf_default_opts" == "yes" ]]; then
+    fzf_default_opts=$FZF_DEFAULT_OPTS
+    fzf_default_opts_file=$FZF_DEFAULT_OPTS_FILE
+  fi
 
-command rm $tmp_dir/*.$$ 2>/dev/null
+  # MSYS can rewrite --expect=/ as a Windows path. Keep fzf's strings literal
+  # without disabling path conversion for tools run by previews and bindings.
+  if [[ $OSTYPE == (msys|cygwin) ]]; then
+    local -x MSYS2_ARG_CONV_EXCL=$MSYS2_ARG_CONV_EXCL
+    [[ $MSYS2_ARG_CONV_EXCL == '*' ]] ||
+      MSYS2_ARG_CONV_EXCL+="${MSYS2_ARG_CONV_EXCL:+;}--expect=;--query=;--bind=;--preview="
+  fi
+
+  FZF_DEFAULT_OPTS=$fzf_default_opts FZF_DEFAULT_OPTS_FILE=$fzf_default_opts_file \
+    SHELL=$ZSH_NAME ${(z)fzf_command} \
+    --ansi \
+    --bind=$binds \
+    --bind="${switch_group[1]}:reload($reload_command -1),${switch_group[2]}:reload($reload_command 1)" \
+    --cycle \
+    --delimiter='\x00' \
+    --expect=$continuous_trigger,$print_query,$accept_line \
+    --header-lines=$header_lines \
+    --height=${FZF_TMUX_HEIGHT:=$(( min(max(lines, fzf_min_height), LINES / 3 * 2)  ))} \
+    --layout=reverse \
+    --multi \
+    --nth=2,3 \
+    --with-nth=1..3 \
+    --print-query \
+    --query=$_ftb_query \
+    --tiebreak=begin \
+    ${fzf_preview:+--preview=${ftb_init}$fzf_preview} \
+    $fzf_flags < $tmp_dir/completions.$$ || ret=$?
+
+  if (( ! use_tmux_popup )); then
+    echoti civis >/dev/tty 2>/dev/null
+    echoti cuu1 >/dev/tty
+  fi
+} always {
+  command rm -rf -- $tmp_dir
+}
 return $ret

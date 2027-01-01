@@ -362,11 +362,11 @@ _fzf-tab-apply() {
 }
 
 fzf-tab-debug() {
-  (( $+_ftb_debug_cnt )) || typeset -gi _ftb_debug_cnt
-  local tmp=${TMPPREFIX:-/tmp/zsh}-$$-fzf-tab-$(( ++_ftb_debug_cnt )).log
+  local tmp
+  tmp=$(command mktemp "${TMPPREFIX:-/tmp/zsh}-fzf-tab-debug-XXXXXXXXXX") || return 1
   local -i debug_fd=-1 IN_FZF_TAB=1
   {
-    exec {debug_fd}>&2 2>| $tmp
+    exec {debug_fd}>&2 2>| "$tmp"
     local -a debug_indent; debug_indent=( '%'{3..20}'(e. .)' )
     local PROMPT4 PS4="${(j::)debug_indent}+%N:%i> "
     functions -t -- -ftb-complete  _fzf-tab-apply fzf-tab-complete

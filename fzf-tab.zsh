@@ -166,7 +166,7 @@ builtin unalias -m '[^+]*'
   local ret=0
 
   # must run with user options; don't move `emulate -L zsh` above this line
-  (( $+builtins[fzf-tab-compcap-generate] )) && fzf-tab-compcap-generate -i
+  (( ${+builtins[fzf-tab-compcap-generate]} )) && fzf-tab-compcap-generate -i
   # Work around zsh's non-reentrant static pattern buffer.  SIGCHLD can refresh
   # ZLE while a completer is matching a parameter pattern; prompt expansion
   # during that refresh can overwrite the active pattern.
@@ -174,7 +174,7 @@ builtin unalias -m '[^+]*'
     setopt localoptions no_monitor no_notify
     COLUMNS=500 _ftb__main_complete "$@"
   } "$@" || ret=$?
-  (( $+builtins[fzf-tab-compcap-generate] )) && fzf-tab-compcap-generate -o
+  (( ${+builtins[fzf-tab-compcap-generate]} )) && fzf-tab-compcap-generate -o
 
   emulate -L zsh -o extended_glob
 
@@ -290,6 +290,7 @@ builtin unalias -m '[^+]*'
 }
 
 _fzf-tab-apply() {
+  setopt localoptions no_ksh_arrays
   local bs=$'\2' split joined outer_suffix
   local -a sep
   local -i i

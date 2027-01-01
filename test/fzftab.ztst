@@ -277,6 +277,15 @@
 >C0:{b}
 >C0:{a}
 
+  comptesteval 'setopt ksh_arrays; _tst() { compadd alpha beta }'
+  comptest $'tst \t' | grep '^line:'
+  comptesteval 'zstyle ":fzf-tab:*:tst:*" fzf-flags -n 1,2'
+  comptest $'tst \t' | grep '^line:'
+  comptesteval 'unsetopt ksh_arrays; zstyle -d ":fzf-tab:*:tst:*" fzf-flags'
+0:insert single and multiple selections with KSH_ARRAYS
+>line: {tst alpha }{}
+>line: {tst alpha beta }{}
+
   comptesteval '
   _tst() { local -a labels=(same same same); compadd -d labels bravo bravo alpha }
   zstyle ":fzf-tab:*:tst:*" fzf-flags -n 2'

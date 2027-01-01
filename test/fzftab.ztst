@@ -532,13 +532,14 @@
 >C1:{-MERGING-pnpm-bin}
 
   mkdir colors
-  touch colors/a.JPG colors/b.tar.gz
-  comptesteval 'zstyle ":completion:*" list-colors "(#i)*.jpg=01;35" "*.gz=32"'
+  touch colors/a.JPG colors/b.tar.gz colors/c.abc
+  comptesteval 'zstyle ":completion:*" list-colors fi= "(#i)*.jpg=01;35" "*.abc=" "*.gz=32"'
   comptest $': colors/\t' | grep '^C1:' | cat -v
   comptesteval 'zstyle -d ":completion:*" list-colors'
 0:color file completions using extended globs and literal extensions together
 >C1:{^[[0m^[[01;35ma.JPG^[[0m}
 >C1:{^[[0m^[[32mb.tar.gz^[[0m}
+>C1:{^[[0m^[[mc.abc^[[0m}
 
   # SH_WORD_SPLIT used to turn the NUL before the description into a space (#336).
   comptesteval '

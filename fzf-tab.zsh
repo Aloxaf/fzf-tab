@@ -605,7 +605,7 @@ typeset -ga _ftb_group_colors=(
     unset FZF_TAB_MODULE_VERSION 2>/dev/null
   fi
 
-  if (( ! $fpath[(I)$FZF_TAB_HOME/lib] )); then
+  if (( ! $fpath[(Ie)$FZF_TAB_HOME/lib] )); then
     fpath+=($FZF_TAB_HOME/lib)
   fi
 

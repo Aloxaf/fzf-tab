@@ -61,6 +61,18 @@
 0:no spurious -- stub; dash-prefixed helpers still autoloaded
 >0 1
 
+  (
+    zmodload zsh/zutil
+    zstyle ':completion:*' list-grouped no
+    source $ZTST_srcdir/../fzf-tab.zsh
+    disable-fzf-tab
+    enable-fzf-tab
+    disable-fzf-tab
+    zstyle -s ':completion:*' list-grouped value && print -r -- $value
+  )
+0:disabling fzf-tab restores the user's list-grouped setting
+>no
+
   comptest $': \t'
 0:directories and files
 >line: {: dir1/}{}

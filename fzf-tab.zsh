@@ -439,12 +439,12 @@ disable-fzf-tab() {
   (( $+_ftb_orig_widget )) || return 0
 
   bindkey '^I' $_ftb_orig_widget
-  case $_ftb_orig_list_grouped in
-    0) zstyle ':completion:*' list-grouped false ;;
-    1) zstyle ':completion:*' list-grouped true ;;
-    2) zstyle -d ':completion:*' list-grouped ;;
-  esac
-  unset _ftb_orig_widget _ftb_orig_list_groupded
+  if (( $+_ftb_orig_list_grouped )); then
+    zstyle ':completion:*' list-grouped "${_ftb_orig_list_grouped[@]}"
+  else
+    zstyle -d ':completion:*' list-grouped
+  fi
+  unset _ftb_orig_widget _ftb_orig_list_grouped
 
   # unhook compadd so that _approximate can work properply
   unfunction compadd 2>/dev/null
@@ -485,8 +485,8 @@ enable-fzf-tab() {
     fi
   fi
 
-  zstyle -t ':completion:*' list-grouped false
-  typeset -g _ftb_orig_list_grouped=$?
+  typeset -ga _ftb_orig_list_grouped
+  zstyle -a ':completion:*' list-grouped _ftb_orig_list_grouped || unset _ftb_orig_list_grouped
 
   zstyle ':completion:*' list-grouped false
   bindkey -M emacs '^I'  fzf-tab-complete

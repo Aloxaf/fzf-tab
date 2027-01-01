@@ -34,8 +34,7 @@ tmp_dir=$(command mktemp -d ${TMPPREFIX:-/tmp/zsh}-fzf-tab-XXXXXXXXXX) || return
 # A custom fzf-command can be a shell function with access to our locals.
 local -r tmp_dir
 {
-  local ftb_preview_init
-  ftb_preview_init=$(<"$FZF_TAB_HOME/lib/-ftb-preview.tpl")
+  local ftb_preview_init=$mapfile[$FZF_TAB_HOME/lib/-ftb-preview.tpl]
 
   # Inject resolved paths (these MUST refer to the correct pid used to create the files)
   local compcap_file="$tmp_dir/compcap.$$"

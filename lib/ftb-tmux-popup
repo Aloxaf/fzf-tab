@@ -30,7 +30,7 @@ local cursor_y=$((tmp[1] + tmp[2])) cursor_x=$((tmp[3] + tmp[4])) window_height=
 
 if [[ $tmp[8] == 'top' ]]; then
   window_top=$tmp[7]
-  cursor_y=$((cursor_y + window_top))
+  (( cursor_y += window_top ))
 fi
 
 local dir
@@ -55,7 +55,7 @@ local -r dir
   zstyle -a ":fzf-tab:$_ftb_curcontext" popup-smart-tab-bindings smart_tab_bindings || smart_tab_bindings=(tab:up btab:down)
 
   # get the size of content, note we should remove all ANSI color code
-  comp_lines=$(( ${#${(f)mapfile[$completions]}} + $popup_pad[2] ))
+  comp_lines=$(( ${#${(f)mapfile[$completions]}} + popup_pad[2] ))
   if (( comp_lines <= 500 )); then
     comp_length=0
     for line in ${(f)mapfile[$completions]}; do
@@ -73,12 +73,12 @@ local -r dir
       END { print $m }
     ' < $completions )
   fi
-  comp_length=$(( comp_length + $popup_pad[1] ))
+  (( comp_length += popup_pad[1] ))
 
   local popup_height popup_y popup_width popup_x adjust_height
 
   # adjust the popup height if the fzf finder info style is not default
-  if (( $fzf_opts[(I)--info=*(hidden|inline)*] > 0 )); then
+  if (( fzf_opts[(I)--info=*(hidden|inline)*] )); then
       adjust_height=-1
   fi
 
@@ -107,7 +107,7 @@ local -r dir
   local -a check_opts=($@ ${(Q)${(Z+nC+)FZF_DEFAULT_OPTS}})
   [[ -f $FZF_DEFAULT_OPTS_FILE && -r $FZF_DEFAULT_OPTS_FILE ]] &&
     check_opts+=(${(Q)${(Z+nC+)mapfile[$FZF_DEFAULT_OPTS_FILE]}})
-  (( ${check_opts[(I)--(tmux|popup)(|=*)]} )) && fzf_opts+=(--no-tmux)
+  (( check_opts[(I)--(tmux|popup)(|=*)] )) && fzf_opts+=(--no-tmux)
 
   # The popup inherits the tmux server's environment, not the calling shell's.
   local -a fzf_env=(FZF_DEFAULT_OPTS=$FZF_DEFAULT_OPTS FZF_DEFAULT_OPTS_FILE=$FZF_DEFAULT_OPTS_FILE SHELL=$ZSH_NAME)

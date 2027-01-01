@@ -81,9 +81,7 @@ builtin unalias -m '[^+]*'
       # when fzf-tab tries to insert the result, it uses -U to bypass checks.
       # This aligns with standard Zsh behavior for complex completers (and how _approximate
       # itself handles the 'original' group) to bypass strict prefix validation.
-      if [[ ${_opts[(I)-U]} -eq 0 ]]; then
-        _opts+=(-U)
-      fi
+      (( _opts[(I)-U] )) || _opts+=(-U)
     fi
   fi
 
@@ -156,7 +154,7 @@ builtin unalias -m '[^+]*'
 }
 
 -ftb-zstyle() {
-  zstyle $1 ":fzf-tab:$_ftb_curcontext" ${@:2}
+  zstyle $1 ":fzf-tab:$_ftb_curcontext" $@[2,-1]
 }
 
 -ftb-complete() {
@@ -233,7 +231,7 @@ builtin unalias -m '[^+]*'
       # 1. Restore the original completion context (PREFIX, IPREFIX, etc.) from _ftb_compcap
       #    so Zsh knows exactly which part of the command line to replace.
       # 2. Use `builtin compadd` to insert the raw query string ($choices[1]) as the match.
-      if [[ $choices[2] == $print_query ]] || [[ -n $choices[1] && $#choices == 1 ]] ; then
+      if [[ $choices[2] == $print_query ]] || (( $#choices == 1 && $#choices[1] )); then
         local -A v=("${(@0)${_ftb_compcap[1]#*$bs}}")
         if [[ -n $v[split] && -n $choices[1] ]]; then
           # Replay the query without competing with the original inner matches.
@@ -473,8 +471,8 @@ enable-fzf-tab() {
       reverse-menu-complete
     )
     # Note: We prefix the name of the widget with '.' so that it doesn't get wrapped.
-    if [[ $widgets[$_ftb_orig_widget] == builtin &&
-            $compinit_widgets[(Ie)$_ftb_orig_widget] != 0 ]]; then
+    if [[ $widgets[$_ftb_orig_widget] == builtin ]] &&
+       (( compinit_widgets[(Ie)$_ftb_orig_widget] )); then
       # We are initializing before compinit and being asked to fall back to a completion
       # widget that isn't defined yet. Create our own copy of the widget ahead of time.
       zle -C .fzf-tab-orig-$_ftb_orig_widget .$_ftb_orig_widget _main_complete
@@ -501,7 +499,7 @@ enable-fzf-tab() {
 
   # hook _main_complete to trigger fzf-tab
   functions[_ftb__main_complete]=$functions[_main_complete]
-  function _main_complete() { -ftb-complete "$@" }
+  _main_complete() { -ftb-complete "$@" }
 
   # -----------------------------------------------------------------------
   # DYNAMIC PATCH FOR _approximate
@@ -510,16 +508,13 @@ enable-fzf-tab() {
   # 1. Save original for disable-fzf-tab
   functions[_ftb_approximate_orig]=$functions[_approximate]
 
-  # 2. Force load _approximate so we can see its source
-  autoload +X -Uz _approximate
-
-  # 3. Create the patched function
+  # 2. Create the patched function
   #    We read the source code of _approximate and replace 'builtin compadd'
   #    with '-ftb-compadd'. The [[:space:]]## handles potential tabs/spaces.
   functions[_ftb_approximate_patched]="${functions[_approximate]//builtin[[:space:]]##compadd/-ftb-compadd}"
 
-  # 4. Define the wrapper
-  function _approximate() {
+  # 3. Define the wrapper
+  _approximate() {
     # Temporarily remove fzf-tab's global compadd hook so that _approximate
     # can function correctly. Here is why this is needed:
     #
@@ -612,7 +607,7 @@ typeset -ga _ftb_group_colors=(
     fpath+=($FZF_TAB_HOME/lib)
   fi
 
-  autoload -Uz -- is-at-least $FZF_TAB_HOME/lib/-#ftb*(:t)
+  autoload -Uz -- is-at-least $FZF_TAB_HOME/lib/-#ftb*~*.tpl(:t)
 
   if (( $+FZF_TAB_COMMAND || $+FZF_TAB_OPTS || $+FZF_TAB_QUERY || $+FZF_TAB_SINGLE_GROUP || $+fzf_tab_preview_init )) \
        || zstyle -m ":fzf-tab:*" command '*' \

@@ -5,11 +5,11 @@ local i tmp group_colors
 local -i mlen=0 len=0
 
 # Keep ${group} value for preview, binds, etc without displaying group headers
-if { -ftb-zstyle -m show-group "quiet" }; then
+if -ftb-zstyle -m show-group "quiet"; then
   return
 fi
 
-if (( $#_ftb_groups == 1 )) && { ! -ftb-zstyle -m single-group "header" }; then
+if (( $#_ftb_groups == 1 )) && ! -ftb-zstyle -m single-group "header"; then
   return
 fi
 
@@ -26,12 +26,12 @@ for (( i=1; i<=$#_ftb_groups; i++ )); do
 
   if (( len + $#_ftb_groups[i] > COLUMNS - 5 )); then
     _ftb_headers+=$tmp
-    tmp='' && len=0
+    tmp='' len=0
   fi
   if (( len + mlen > COLUMNS - 5 )); then
     # the last column doesn't need padding
     _ftb_headers+=$tmp$group_colors[i]$_ftb_groups[i]$'\033[00m'
-    tmp='' && len=0
+    tmp='' len=0
   else
     tmp+=$group_colors[i]${(r:$mlen:)_ftb_groups[i]}$'\033[00m'
     len+=$mlen

@@ -10,12 +10,13 @@ local -A headers range query expect
 # -e: expect key
 zparseopts -E h:=headers n:=range q:=query e:=expect
 
-print -r -- "${query//\"/}"
+local text=${(Q)query}
+print -r -- "$text"
 print -r -- "$expect"
-print -r -- "<QUERY>${query//\"/}</QUERY>" >&2
+print -r -- "<QUERY>$text</QUERY>" >&2
 
 local -a lines=() 
-while read input; do
+while IFS= read -r input; do
     lines+=(${input%$'\033[00m'})
 done
 

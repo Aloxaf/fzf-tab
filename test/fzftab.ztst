@@ -2,16 +2,16 @@
 
 %prep
   unset -m LC_\*
-  export LC_ALL=C
   ZSH_TEST_LANG=
-  langs=(en_{US,GB}.{UTF-,utf}8 en.UTF-8
-         $(locale -a 2>/dev/null | egrep 'utf8|UTF-8'))
+  langs=(C.UTF-8 en_{US,GB}.{UTF-,utf}8 en.UTF-8
+         $(locale -a 2>/dev/null | grep -E 'utf8|UTF-8'))
   for LANG in $langs; do
     if [[ é = ? ]]; then
       ZSH_TEST_LANG=$LANG
       break;
     fi
   done
+  export LC_ALL=C
   if [[ $OSTYPE = cygwin ]]; then
     ZTST_unimplemented="the zsh/zpty module does not work on Cygwin"
   elif ( zmodload zsh/zpty 2>/dev/null ); then
@@ -35,7 +35,8 @@
   # Only the outer widget should report and redraw the completion list.
   comptesteval 'bindkey "^I" expand-or-complete'
   comptesteval ". $ZTST_srcdir/../fzf-tab.zsh"
-  comptesteval "zstyle ':fzf-tab:*' debug-command $ZTST_srcdir/select -n 1 -h '\$#_ftb_headers' -q '\"\$_ftb_query\"'"
+  select_cmd="zstyle ':fzf-tab:*' debug-command $ZTST_srcdir/select -n 1 -h '\$#_ftb_headers' -q '\${(qq)_ftb_query}'"
+  comptesteval $select_cmd
   comptesteval '
   zstyle ":fzf-tab:*" default-color "<LC><C0><RC>"
   zstyle ":fzf-tab:*" single-group color header
@@ -59,6 +60,17 @@
   zsh -f -c "emulate -L zsh; source $ZTST_srcdir/../fzf-tab.zsh; print -r -- \${+functions[--]} \${+functions[-ftb-complete]}"
 0:no spurious -- stub; dash-prefixed helpers still autoloaded
 >0 1
+
+  (
+    zmodload zsh/zutil
+    zstyle ':completion:*' list-grouped no
+    source $ZTST_srcdir/../fzf-tab.zsh
+    disable-fzf-tab
+    enable-fzf-tab
+    disable-fzf-tab
+    zstyle -t ':completion:*' list-grouped
+  )
+1:disabling fzf-tab preserves disabled grouping
 
   comptest $': \t'
 0:directories and files
@@ -113,6 +125,14 @@
 >QUERY:{red h}
 >C0:{red hat}
 >C0:{red hut}
+
+  comptesteval $'_tst() { compadd \'a"b"x\' \'a"b"y\' }'
+  comptest $'tst \'a"b"\t'
+0:keep a literal double quote in the query
+>line: {tst 'a"b"x' }{}
+>QUERY:{a"b"}
+>C0:{a"b"x}
+>C0:{a"b"y}
 
   comptesteval '_tst() { compadd /home /usr /lib; compstate[insert]=menu }'
   comptest $'tst \t'
@@ -268,6 +288,15 @@
 >C0:{b}
 >C0:{a}
 
+  comptesteval 'setopt ksh_arrays; _tst() { compadd alpha beta }'
+  comptest $'tst \t' | grep '^line:'
+  comptesteval 'zstyle ":fzf-tab:*:tst:*" fzf-flags -n 1,2'
+  comptest $'tst \t' | grep '^line:'
+  comptesteval 'unsetopt ksh_arrays; zstyle -d ":fzf-tab:*:tst:*" fzf-flags'
+0:insert single and multiple selections with KSH_ARRAYS
+>line: {tst alpha }{}
+>line: {tst alpha beta }{}
+
   comptesteval '
   _tst() { local -a labels=(same same same); compadd -d labels bravo bravo alpha }
   zstyle ":fzf-tab:*:tst:*" fzf-flags -n 2'
@@ -382,6 +411,12 @@
 >C1:{·a}
 >C2:{·b}
 
+  comptesteval 'COLUMNS=10; _tst() { compadd -X packages alpha; compadd -X apps beta }'
+  comptest $'tst \t' | grep '^line:'
+  comptesteval COLUMNS=80
+0:a wide group header leaves the first match selectable
+>line: {tst alpha }{}
+
   comptest $'git add dir1\t'
 0:add empty word
 >line: {git add dir1/}{}
@@ -433,6 +468,14 @@
 >C1:{BarFoo}
 >C1:{foo1}
 
+  touch dir1/'logo[a]'{1,2}'[a]'
+  comptesteval 'zstyle ":fzf-tab:*" query-string input'
+  comptest $': \'dir1/logo[a][a]\'\C-b\C-b\C-b\C-b\t' | grep '^QUERY:'
+  comptesteval 'zstyle -d ":fzf-tab:*" query-string'
+  rm dir1/'logo[a]'{1,2}'[a]'
+0:keep bracketed input when the same text follows the cursor
+>QUERY:{logo[a]}
+
   comptesteval $'cd dir1'
   comptest $': ../d\t'
   comptesteval $'cd ..'
@@ -462,18 +505,18 @@
 >DESCRIPTION:{file}
 >C1:{dir1/}
 >C1:{dir2/}
->C1:{dir`echo yes > called`}
+>C1:{dir\`echo\ yes\ \>\ called\`}
 >called:no
 
   comptesteval "zstyle ':fzf-tab:*' debug-command true"
   comptest $': d\t'
-  comptesteval "zstyle ':fzf-tab:*' debug-command $ZTST_srcdir/select -n 1 -h '\$#headers' -q '\"\$query\"'"
+  comptesteval $select_cmd
 0:cancel completion
 >line: {: d}{}
 
-  comptesteval "zstyle ':fzf-tab:*' debug-command $ZTST_srcdir/select -n QUERY -h '\$#headers' -q '\"dragon\"'"
+  comptesteval "zstyle ':fzf-tab:*' debug-command $ZTST_srcdir/select -n QUERY -h '\$#_ftb_headers' -q dragon"
   comptest $': ./d\t'
-  comptesteval "zstyle ':fzf-tab:*' debug-command $ZTST_srcdir/select -n 1 -h '\$#headers' -q '\"\$query\"'"
+  comptesteval $select_cmd
 0:use query directly
 >line: {: ./dragon}{}
 >QUERY:{dragon}
@@ -484,7 +527,7 @@
   comptesteval '_tst() { compset -q; compadd abc1 abc2 }'
   comptesteval "zstyle ':fzf-tab:*' debug-command $ZTST_srcdir/select -n QUERY -q dragon"
   comptest $'tst "ls abc next"\C-b\C-b\C-b\C-b\C-b\C-b\t'
-  comptesteval "zstyle ':fzf-tab:*' debug-command $ZTST_srcdir/select -n 1 -h '\$#headers' -q '\"\$query\"'"
+  comptesteval $select_cmd
 0:use query directly inside a command string
 >line: {tst "ls dragon}{ next"}
 >QUERY:{dragon}
@@ -496,30 +539,32 @@
   comptest $'echo $pre\t'
   comptesteval 'zstyle ":completion:*" menu true'
 0:parameter completion
->line: {echo $pre}{}
->QUERY:{}
+>line: {echo $prefix_1 }{}
+>QUERY:{pre}
 >DESCRIPTION:{parameter}
 >C1:{prefix_1}
 >C1:{prefix_2}
 >C1:{prenofix_3}
 
   comptesteval '_tst() { compadd -J packages -X package openpgp-keys-gentoo-release -MERGING-pnpm-bin }'
+  comptesteval 'zstyle ":fzf-tab:*:tst:*" fzf-flags -n 2'
   comptest $'tst \t'
+  comptesteval 'zstyle -d ":fzf-tab:*:tst:*" fzf-flags'
 0:completions starts with dash
->line: {tst }{}
+>line: {tst -MERGING-pnpm-bin }{}
 >QUERY:{}
->C1:{package }
 >C1:{openpgp-keys-gentoo-release}
 >C1:{-MERGING-pnpm-bin}
 
   mkdir colors
-  touch colors/a.JPG colors/b.tar.gz
-  comptesteval 'zstyle ":completion:*" list-colors "(#i)*.jpg=01;35" "*.gz=32"'
+  touch colors/a.JPG colors/b.tar.gz colors/c.abc
+  comptesteval 'zstyle ":completion:*" list-colors fi= "(#i)*.jpg=01;35" "*.abc=" "*.gz=32"'
   comptest $': colors/\t' | grep '^C1:' | cat -v
   comptesteval 'zstyle -d ":completion:*" list-colors'
 0:color file completions using extended globs and literal extensions together
 >C1:{^[[0m^[[01;35ma.JPG^[[0m}
 >C1:{^[[0m^[[32mb.tar.gz^[[0m}
+>C1:{^[[0m^[[mc.abc^[[0m}
 
   # SH_WORD_SPLIT used to turn the NUL before the description into a space (#336).
   comptesteval '
@@ -604,7 +649,7 @@
   zstyle -d ":fzf-tab:*" fzf-bindings
   zstyle ":fzf-tab:*" single-group color header
   rm -rf preview binding preview-errors "selected file" dir1/preview dir1/binding dir1/preview-errors dir1/"selected file"'
-  comptesteval "zstyle ':fzf-tab:*' debug-command $ZTST_srcdir/select -n 1 -h '\$#_ftb_headers' -q '\"\$_ftb_query\"'"
+  comptesteval $select_cmd
   leftovers=("temp prefix"*(N))
   (( ! $#leftovers ))
 0:preview uses -p only when -W is omitted
@@ -679,7 +724,7 @@
   unfunction fake-fzf
   zstyle -d ":fzf-tab:*" fzf-command
   zstyle ":fzf-tab:*" single-group color header'
-  comptesteval "zstyle ':fzf-tab:*' debug-command $ZTST_srcdir/select -n 1 -h '\$#_ftb_headers' -q '\"\$_ftb_query\"'"
+  comptesteval $select_cmd
 0:slash continues completion inside the selected directory on Cygwin
 >line: {: dir1/file1 }{}
 

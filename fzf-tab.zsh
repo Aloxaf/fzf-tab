@@ -164,7 +164,7 @@ builtin unalias -m '[^+]*'
   local ret=0
 
   # must run with user options; don't move `emulate -L zsh` above this line
-  (( $+builtins[fzf-tab-compcap-generate] )) && fzf-tab-compcap-generate -i
+  (( ${+builtins[fzf-tab-compcap-generate]} )) && fzf-tab-compcap-generate -i
   # Work around zsh's non-reentrant static pattern buffer.  SIGCHLD can refresh
   # ZLE while a completer is matching a parameter pattern; prompt expansion
   # during that refresh can overwrite the active pattern.
@@ -172,7 +172,7 @@ builtin unalias -m '[^+]*'
     setopt localoptions no_monitor no_notify
     COLUMNS=500 _ftb__main_complete "$@"
   } "$@" || ret=$?
-  (( $+builtins[fzf-tab-compcap-generate] )) && fzf-tab-compcap-generate -o
+  (( ${+builtins[fzf-tab-compcap-generate]} )) && fzf-tab-compcap-generate -o
 
   emulate -L zsh -o extended_glob
 
@@ -288,6 +288,7 @@ builtin unalias -m '[^+]*'
 }
 
 _fzf-tab-apply() {
+  setopt localoptions no_ksh_arrays
   local bs=$'\2' split joined outer_suffix
   local -a sep
   local -i i
@@ -437,11 +438,11 @@ disable-fzf-tab() {
 
   bindkey '^I' $_ftb_orig_widget
   case $_ftb_orig_list_grouped in
-    0) zstyle ':completion:*' list-grouped false ;;
-    1) zstyle ':completion:*' list-grouped true ;;
+    0) zstyle ':completion:*' list-grouped true ;;
+    1) zstyle ':completion:*' list-grouped false ;;
     2) zstyle -d ':completion:*' list-grouped ;;
   esac
-  unset _ftb_orig_widget _ftb_orig_list_groupded
+  unset _ftb_orig_widget _ftb_orig_list_grouped
 
   # unhook compadd so that _approximate can work properply
   unfunction compadd 2>/dev/null
@@ -482,7 +483,7 @@ enable-fzf-tab() {
     fi
   fi
 
-  zstyle -t ':completion:*' list-grouped false
+  zstyle -t ':completion:*' list-grouped
   typeset -g _ftb_orig_list_grouped=$?
 
   zstyle ':completion:*' list-grouped false
@@ -564,19 +565,15 @@ toggle-fzf-tab() {
   fi
 }
 
-build-fzf-tab-module() {
-  {
-    pushd -q $FZF_TAB_HOME/modules
-    if -ftb-build-module $@; then
-      print -P "%F{green}%BThe module has been built successfully. Please restart zsh to apply it.%f%b"
-    else
-      print -P -u2 "%F{red}%BThe module building has failed. See the output above for details.%f%b"
-      return 1
-    fi
-  } always {
-    popd -q
-  }
-}
+build-fzf-tab-module() (
+  builtin cd -q "$FZF_TAB_HOME/modules" || return 1
+  if -ftb-build-module "$@"; then
+    print -P "%F{green}%BThe module has been built successfully. Please restart zsh to apply it.%f%b"
+  else
+    print -P -u2 "%F{red}%BThe module building has failed. See the output above for details.%f%b"
+    return 1
+  fi
+)
 
 zmodload zsh/zutil
 zmodload zsh/mapfile
@@ -603,7 +600,7 @@ typeset -ga _ftb_group_colors=(
     unset FZF_TAB_MODULE_VERSION 2>/dev/null
   fi
 
-  if (( ! $fpath[(I)$FZF_TAB_HOME/lib] )); then
+  if (( ! $fpath[(Ie)$FZF_TAB_HOME/lib] )); then
     fpath+=($FZF_TAB_HOME/lib)
   fi
 

@@ -13,7 +13,7 @@ for qtype in $query_string; do
     local fv=${_ftb_compcap[1]#*$'\2'}
     local -A v=("${(@0)fv}")
     tmp=$v[PREFIX]
-    if (( $RBUFFER[(i)$v[SUFFIX]] != 1 )); then
+    if (( $RBUFFER[(ie)$v[SUFFIX]] != 1 )); then
       tmp=${tmp/%$v[SUFFIX]}
     fi
     tmp=${${tmp#$v[hpre]}#$v[apre]}

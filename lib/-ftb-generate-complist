@@ -23,8 +23,14 @@ if (( $+builtins[fzf-tab-candidates-generate] )); then
   # Use external sort for module candidates to keep ordering stable.
   colorful=1
 else
-  local -A namecolors=(${(@s:=:)${(@s.:.)list_colors}:#[[:alpha:]][[:alpha:]]=*})
-  local -A modecolors=(${(@Ms:=:)${(@s.:.)list_colors}:#[[:alpha:]][[:alpha:]]=*})
+  local -A namecolors modecolors
+  local rule
+  for rule in ${(@s.:.)list_colors}; do
+    case $rule in
+      [[:alpha:]][[:alpha:]]=*) modecolors[${rule%%=*}]=${rule#*=} ;;
+      *=*) namecolors[${rule%=*}]=${rule##*=} ;;
+    esac
+  done
   (( $#namecolors == 0 && $#modecolors == 0 )) && list_colors=()
   # Index plain "*.ext" patterns by extension, so -ftb-colorize can look them up
   # directly instead of trying every pattern of namecolors against every file.

@@ -247,6 +247,37 @@
 >C0:{c}
 >C0:{d}
 
+  comptesteval '_numeric_items() { compadd 3 10 2 1 }; compdef _numeric_items numeric-items'
+  comptest $'numeric-items \t'
+0:completion labels sort lexically by default
+>line: {numeric-items 1 }{}
+>QUERY:{}
+>C0:{1}
+>C0:{10}
+>C0:{2}
+>C0:{3}
+
+  comptesteval 'setopt numericglobsort'
+  comptest $'numeric-items \t'
+0:numericglobsort orders completion labels by number
+>line: {numeric-items 1 }{}
+>QUERY:{}
+>C0:{1}
+>C0:{2}
+>C0:{3}
+>C0:{10}
+
+  comptesteval 'zstyle ":completion:*:numeric-items:*" sort false'
+  comptest $'numeric-items \t'
+  comptesteval 'unsetopt numericglobsort; zstyle -d ":completion:*:numeric-items:*" sort'
+0:sort false takes precedence over numericglobsort
+>line: {numeric-items 3 }{}
+>QUERY:{}
+>C0:{3}
+>C0:{10}
+>C0:{2}
+>C0:{1}
+
   comptesteval 'zstyle ":completion:*:tst:*" sort false'
   comptest $'tst \t'
 0:no sort

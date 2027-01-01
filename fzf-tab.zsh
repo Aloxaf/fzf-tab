@@ -176,6 +176,8 @@ builtin unalias -m '[^+]*'
   } "$@" || ret=$?
   (( $+builtins[fzf-tab-compcap-generate] )) && fzf-tab-compcap-generate -o
 
+  local -i _ftb_numeric_sort=0
+  [[ -o numericglobsort ]] && _ftb_numeric_sort=1
   emulate -L zsh -o extended_glob
 
   local _ftb_query _ftb_complist=() _ftb_headers=() command opts
@@ -200,7 +202,7 @@ builtin unalias -m '[^+]*'
     return 0
   fi
 
-  -ftb-generate-complist # sets `_ftb_complist`
+  -ftb-generate-complist $_ftb_numeric_sort # sets `_ftb_complist`
 
   -ftb-zstyle -s continuous-trigger continuous_trigger || continuous_trigger=/
 

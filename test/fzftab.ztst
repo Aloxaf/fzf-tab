@@ -513,13 +513,94 @@
 >C1:{-MERGING-pnpm-bin}
 
   mkdir colors
-  touch colors/a.JPG colors/b.tar.gz
-  comptesteval 'zstyle ":completion:*" list-colors "(#i)*.jpg=01;35" "*.gz=32"'
-  comptest $': colors/\t' | grep '^C1:' | cat -v
-  comptesteval 'zstyle -d ":completion:*" list-colors'
-0:color file completions using extended globs and literal extensions together
+  touch colors/a.JPG colors/b.tar.gz colors/'autosave#' colors/'backup~' colors/notes colors/file1.txt
+  comptesteval 'zstyle ":completion:*" list-colors "(#i)*.jpg=01;35" "*.gz=32" "*#=00;90" "*~=00;90" "notes=33" "file*.txt=36" "no=31" "fi=32"'
+  comptest $': colors/\t' | grep -E '^C1:.*(a\.JPG|autosave#|b\.tar\.gz|backup~)' | cat -v
+  comptesteval 'cd colors'
+  comptest $': \t' | grep -E '^C1:.*(file1\.txt|notes)' | cat -v
+  comptesteval 'cd ..; zstyle -d ":completion:*" list-colors'
+  rm -rf colors
+0:color file completions with globs, extensions, and exact mode keys
 >C1:{^[[0m^[[01;35ma.JPG^[[0m}
+>C1:{^[[0m^[[00;90mautosave#^[[0m}
 >C1:{^[[0m^[[32mb.tar.gz^[[0m}
+>C1:{^[[0m^[[00;90mbackup~^[[0m}
+>C1:{^[[0m^[[36mfile1.txt^[[0m}
+>C1:{^[[0m^[[33mnotes^[[0m}
+
+  mkdir -p perms/tw perms/ow perms/st
+  chmod 1777 perms/tw
+  chmod 0777 perms/ow
+  chmod 1755 perms/st
+  comptesteval 'zstyle ":completion:*" list-colors "tw=30;42" "ow=34;42" "st=37;44"'
+  comptest $': perms/\t' | grep '^C1:' | cat -v
+  comptesteval 'zstyle -d ":completion:*" list-colors'
+  rm -rf perms
+0:color sticky and world-writable directories using tw, ow, and st
+>C1:{^[[0m^[[34;42mow^[[0m/}
+>C1:{^[[0m^[[37;44mst^[[0m/}
+>C1:{^[[0m^[[30;42mtw^[[0m/}
+
+  comptesteval '_tst() { local -a d=($'\''first\nline'\'' ""); compadd -d d -- alpha beta }'
+  comptest $'tst \t'
+0:strip newlines from descriptions and fall back to words for empty descriptions
+>line: {tst alpha }{}
+>QUERY:{}
+>C0:{firstline}
+>C0:{beta}
+
+  (
+    emulate -L zsh -o extended_glob
+    # An explicit exit runs zpty's exit hook and hangs up the shared test shell.
+    [[ -n $ZTST_srcdir/../modules/Src/aloxaf/fzftab.(so|bundle)(#qN) ]] || return 0
+    module_path=("$ZTST_srcdir/../modules/Src" $module_path)
+    zmodload aloxaf/fzftab || return 1
+    mkdir -p "$ZTST_tmp/c-colors/sub" && cd "$ZTST_tmp/c-colors" || return 1
+    touch a.tar.gz a.jpg a.JPG target.png sub/other.png sub/'测试.中文'
+    ln -s target.png link_png
+    ln -s other.png sub/link_png
+    ln -s missing broken_link
+    colors() {
+      local -a list_colors=("$@")
+      fzf-tab-candidates-generate -i list_colors
+    }
+    # check_color path sgr [target-sgr target-name]
+    check_color() {
+      local file=$1:t dir=$1:h/ esc=$'\e[' default_color="" prefix=""
+      local -a group_colors=("") tcandidates=()
+      local -a _ftb_compcap=("$file"$'\2<\0>\0realdir\0'"$dir"$'\0word\0'"$file")
+      fzf-tab-candidates-generate
+      local -a fields=("${(@0)tcandidates[1]}")
+      [[ $fields[1] == "${esc}0m${esc}${2}m" &&
+         ( $# == 2 || $fields[3] == *" -> ${esc}${3}m$4${esc}0m" ) ]] ||
+        print -r -- "$1: expected $2 $3 $4, got ${(V)tcandidates[1]}"
+    }
+    colors "*.tar.gz=31" "*.gz=32"
+    check_color a.tar.gz 31
+    colors "*.gz=32" "*.tar.gz=31" "*.gz=33"
+    check_color a.tar.gz 32
+    colors "(#i)*.jpg=01;35" "*.jpg=01;36"
+    check_color a.jpg '01;35'
+    check_color a.JPG '01;35'
+    colors "*.jpg=01;36" "(#i)*.jpg=01;35"
+    check_color a.jpg '01;36'
+    check_color a.JPG '01;35'
+    colors "ln=01;36" "or=40;31;01" "*.png=01;35"
+    check_color broken_link '40;31;01'
+    check_color link_png '01;36' '01;35' target.png
+    colors "ln=target" "or=40;31;01" "*.png=01;35"
+    check_color link_png '01;35'
+    check_color broken_link '40;31;01'
+    colors "ln=01;36" "*/sub/*.png=01;35" "*.中文=35"
+    check_color 'sub/测试.中文' 35
+    check_color sub/link_png '01;36' '01;35' other.png
+    # The previous or= must not survive reinitialization.
+    colors "ln=01;36"
+    check_color broken_link '01;36' '01;36' missing
+    colors "ln=target"
+    check_color broken_link '' '' missing
+  )
+0:C module preserves list-colors rule priority, symlink target colors, and resets mode colors
 
   # SH_WORD_SPLIT used to turn the NUL before the description into a space (#336).
   comptesteval '

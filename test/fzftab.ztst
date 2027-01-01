@@ -603,13 +603,58 @@
   zstyle -d ":fzf-tab:*" fzf-preview
   zstyle -d ":fzf-tab:*" fzf-bindings
   zstyle ":fzf-tab:*" single-group color header
-  rm -rf preview binding preview-errors "selected file" dir1/preview dir1/binding dir1/preview-errors dir1/"selected file" "temp prefix"-fzf-tab-*'
+  rm -rf preview binding preview-errors "selected file" dir1/preview dir1/binding dir1/preview-errors dir1/"selected file"'
   comptesteval "zstyle ':fzf-tab:*' debug-command $ZTST_srcdir/select -n 1 -h '\$#_ftb_headers' -q '\"\$_ftb_query\"'"
+  leftovers=("temp prefix"*(N))
+  (( ! $#leftovers ))
 0:preview uses -p only when -W is omitted
 >line: {tst file=}{}
 >dir1/file1
 >line: {tst file=}{}
 >file1
+
+  (
+    emulate -L zsh -o extended_glob
+    source "$ZTST_srcdir/../fzf-tab.zsh"
+    TMPPREFIX="$ZTST_tmp/temp prefix"
+    umask 000
+    unset TMUX_PANE
+    IN_FZF_TAB=1
+    words=(tst)
+    zstyle ":fzf-tab:*" fzf-command ftb-tmux-popup
+    fzf() {
+      zstat -s +mode "$TMPPREFIX"*(/)
+      local reload=${${@[(r)--bind=*reload*]}#*:reload\(}
+      zsh -fc "${reload%%\)*}" | cat -v
+      return $code
+    }
+    for code in 0 130; do
+      -ftb-fzf <<< $'\e[31mfirst\n\e[32msecond'
+      print $? "$TMPPREFIX"*(N)
+    done
+  )
+0:group reload works in a private directory removed after selection or cancellation
+>drwx------
+>^[[32msecond
+>0
+>drwx------
+>^[[32msecond
+>130
+
+  (
+    emulate -L zsh
+    source "$ZTST_srcdir/../fzf-tab.zsh"
+    TMPPREFIX="$ZTST_tmp/debug prefix"
+    umask 000
+    zle() {
+      [[ $1 == -M ]] || return 0
+      local logs=("$TMPPREFIX"*(.))
+      [[ $2 == *"$logs[1]" ]] && zstat -s +mode "$logs[1]"
+    }
+    fzf-tab-debug
+  )
+0:debug reports a private trace file even with a permissive umask
+>-rw-------
 
   # With no path conversion, fzf must receive and return the same slash (#573).
   comptesteval '
@@ -680,12 +725,14 @@
     emulate -L zsh -o extended_glob
     source "$ZTST_srcdir/../fzf-tab.zsh"
     mkdir -p "$ZTST_tmp/popup-env" && cd "$ZTST_tmp/popup-env" || exit 1
-    TMPPREFIX=$PWD/zsh
+    export TMPPREFIX="$PWD/popup prefix"
     export TMUX_PANE=%1
     print -rl -- "#!$commands[zsh] -f" '
       if [[ $1 == display-message ]]; then
         print "0 0 0 0 24 80 0 bottom"
       else
+        zmodload -F zsh/stat b:zstat
+        [[ $(zstat -s +mode "$TMPPREFIX"*(/)) == drwx------ ]] || exit 1
         FZF_DEFAULT_OPTS=server FZF_DEFAULT_OPTS_FILE=server sh -c "$argv[-1]"
       fi' > tmux
     print -rl -- "#!$commands[zsh] -f" '
@@ -699,6 +746,7 @@
     export FZF_DEFAULT_OPTS=$'--tmux center,50%\n--prompt=\'--tmux > \'' FZF_DEFAULT_OPTS_FILE="pane opts"
     local -a words=(tst)
     zstyle ":fzf-tab:*" fzf-command ftb-tmux-popup
+    umask 000
     IN_FZF_TAB=1 -ftb-fzf <<< test
     zstyle ":fzf-tab:*" use-fzf-default-opts yes
     IN_FZF_TAB=1 -ftb-fzf <<< test
@@ -708,6 +756,8 @@
     FZF_DEFAULT_OPTS=$'# --tmux\n--color=fg:#ff0000 --prompt=\'--tmux > \'' FZF_DEFAULT_OPTS_FILE="safe opts" ftb-tmux-popup <<< test
     FZF_DEFAULT_OPTS="'--tmux'" FZF_DEFAULT_OPTS_FILE= ftb-tmux-popup <<< test
     FZF_DEFAULT_OPTS= FZF_DEFAULT_OPTS_FILE="pane opts" ftb-tmux-popup <<< test
+    leftovers=("$TMPPREFIX"*(N))
+    (( ! $#leftovers && ! $+tmp_dir ))
   )
 0:popup honors pane defaults only when enabled or standalone and adds --no-tmux only for popup options
 >no-tmux=no <> <>
